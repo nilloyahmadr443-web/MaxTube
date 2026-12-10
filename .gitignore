@@ -1,0 +1,4 @@
+*.jks
+keystore.properties
+src/
+dist/

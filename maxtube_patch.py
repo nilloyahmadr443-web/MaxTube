@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Turn a MeeTube source checkout into MaxTube (name only, everything else stays MeeTube's).
+
+    python3 maxtube_patch.py <meetube-folder> --rev 0 --repo owner/maxtube
+
+Must-have changes (the build stops when one cannot be made):
+  * package name io.yash.meetube -> com.maxtube.app (MaxTube installs next to MeeTube)
+  * versionCode = MeeTube's versionCode * 100 + rev (always higher than the MaxTube before it)
+  * the in-app updater reads MaxTube's own update file (this repo's latest release)
+  * the shown name MeeTube -> MaxTube in the app's texts ("MeeTube TV" and the credits stay)
+Nice-to-have changes (skipped with a warning when MeeTube's code moved):
+  * light/dark follows the phone by default
+  * 2-minute video buffer by default (the user's own choice in Settings is kept)
+  * APK files named MaxTube_<version>_<abi>.apk, About -> Source code opens this repo (GPL)
+"""
+import argparse
+import pathlib
+import re
+import sys
+
+PACKAGE_OLD = 'applicationId "io.yash.meetube"'
+PACKAGE_NEW = 'applicationId "com.maxtube.app"'
+BRAND = re.compile(r"MeeTube(?! ?TV)")
+# String names whose MeeTube must stay: reports, credits and thanks go to MeeTube's developer.
+SKIP = re.compile(r"^(mobile_report_.*|mobile_about_star|mobile_about_share_text|mobile_about_credit_.*|"
+                  r"mobile_about_tv_.*|mobile_update_notify_love|mobile_about_contributors.*|"
+                  r"mobile_about_reporters_note)$")
+ELEMENT = re.compile(r'<(string|plurals|string-array)\b([^>]*)>(.*?)</\1>', re.S)
+
+warnings = []
+
+
+def rd(path):
+    with open(path, encoding="utf-8", newline="") as f:  # keeps the files' own line endings
+        return f.read()
+
+
+def wr(path, text):
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+
+
+def must(cond, msg):
+    if not cond:
+        sys.exit("MAXTUBE PATCH FAILED: " + msg)
+
+
+def warn(msg):
+    warnings.append(msg)
+    print("::warning::" + msg)
+
+
+def patch_gradle(root, rev):
+    path = root / "mobile" / "build.gradle"
+    text = rd(path)
+    must(text.count(PACKAGE_OLD) == 1, "applicationId io.yash.meetube not found once in mobile/build.gradle")
+    start = text.index(PACKAGE_OLD)
+    text = text.replace(PACKAGE_OLD, PACKAGE_NEW)
+    m = re.compile(r"^(\s*versionCode\s+)(\d+)", re.M).search(text, start)
+    must(m is not None, "stmobile versionCode not found after applicationId")
+    upstream = int(m.group(2))
+    code = upstream * 100 + rev
+    must(code < 2_100_000_000, "versionCode too big")
+    text = text[:m.start(2)] + str(code) + text[m.end(2):]
+    # the updater must stay on (MeeTube turns it off only for F-Droid builds)
+    must('"IN_APP_UPDATES", project.hasProperty(\'fdroid\') ? "false" : "true"' in text
+         or '"IN_APP_UPDATES", "true"' in text, "IN_APP_UPDATES switch changed in mobile/build.gradle")
+    if '"MeeTube_${version}_' in text:
+        text = text.replace('"MeeTube_${version}_', '"MaxTube_${version}_')
+    else:
+        warn("APK file name pattern not found; files keep MeeTube_ names")
+    names = re.findall(r'versionName\b[^\n]*"(\d+\.\d+\.\d+)[^"]*"\s*$', text, re.M)
+    must(names, "stmobile versionName not found")
+    wr(path, text)
+    return upstream, code, names[-1]
+
+
+def patch_update_urls(root, repo):
+    path = root / "common" / "src" / "main" / "res" / "values" / "update_urls.xml"
+    must(path.is_file(), "update_urls.xml missing")
+    wr(path, 
+        '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
+        '    <!-- MAXTUBE: updates come from MaxTube\'s own releases -->\n'
+        '    <string-array name="update_urls">\n'
+        f'        <item>https://github.com/{repo}/releases/latest/download/maxtube.json</item>\n'
+        '    </string-array>\n</resources>\n')
+
+
+def rebrand_strings(root):
+    changed = 0
+    files = [p for base in (root / "mobile" / "src", root / "common" / "src")
+             for p in base.glob("**/res/values*/*.xml")]
+    for path in files:
+        text = rd(path)
+        if "MeeTube" not in text:
+            continue
+
+        def sub(m):
+            nonlocal changed
+            name = re.search(r'\bname="([^"]+)"', m.group(2))
+            if name and SKIP.match(name.group(1)):
+                return m.group(0)
+            body, n = BRAND.subn("MaxTube", m.group(3))
+            changed += n
+            return f"<{m.group(1)}{m.group(2)}>{body}</{m.group(1)}>"
+
+        new = ELEMENT.sub(sub, text)
+        if new != text:
+            wr(path, new)
+    must(changed > 50, f"only {changed} MeeTube names found in the texts")
+    # the launcher name
+    app = root / "mobile" / "src" / "main" / "res" / "values" / "strings.xml"
+    t = rd(app)
+    t2 = re.sub(r'(name="app_name"[^>]*>)(<!\[CDATA\[)?[^<\]]*(\]\]>)?<', r"\1<![CDATA[MaxTube]]><", t)
+    must('<![CDATA[MaxTube]]>' in t2, "app_name not set")
+    wr(app, t2)
+    return changed
+
+
+def patch_source_link(root, repo):
+    path = root / "common" / "src" / "main" / "res" / "values" / "strings.xml"
+    t = rd(path)
+    t2 = re.sub(r'(name="about_source_code_url"[^>]*>)[^<]*<', rf"\1https://github.com/{repo}<", t)
+    if t2 == t:
+        warn("about_source_code_url not found")
+    wr(path, t2)
+
+
+def patch_theme(root):
+    path = root / "mobile/src/stmobile/java/com/newtube/mobile/ui/common/ThemeMode.java"
+    old = ("        if (!prefs.contains(KEY_MODE)) {\n"
+           "            int initial = DARK; // MEETUBE: the floating-glass design is dark-first\n")
+    new = ("        if (!prefs.contains(KEY_MODE) || !prefs.getBoolean(\"maxtube_theme_v1\", false)) {\n"
+           "            // MAXTUBE: follow the phone's light/dark setting by default (once, also for earlier MaxTube installs)\n"
+           "            prefs.edit().putBoolean(\"maxtube_theme_v1\", true).apply();\n"
+           "            int initial = SYSTEM;\n")
+    if not path.is_file() or old not in rd(path):
+        warn("theme default: MeeTube's code changed, kept MeeTube's default")
+        return
+    wr(path, rd(path).replace(old, new))
+
+
+BUFFER_METHOD = '''
+    /**
+     * MAXTUBE: buffer up to 2 minutes ahead (HIGHEST) by default so slow / uneven mobile networks
+     * stall less. Byte budget stays clamped by mMaxBufferBytes (heap/3), so low-RAM phones are safe.
+     * Runs once; an explicit user pick in Settings is never overridden.
+     */
+    private void maxTubeBufferOnce() {
+        SharedPreferences prefs = mContext.getSharedPreferences(PLAYER_PREFS_NAME, Context.MODE_PRIVATE);
+        if (prefs.getBoolean("maxtube_buffer_v1", false)) {
+            return;
+        }
+        if (!prefs.getBoolean(PlayerData.KEY_BUFFER_USER_CHOSEN, false)) {
+            PlayerData playerData = PlayerData.instance(mContext);
+            playerData.setVideoBufferType(PlayerData.BUFFER_HIGHEST);
+            playerData.persistNow();
+        }
+        com.liskovsoft.smartyoutubetv2.common.utils.Utils.post(
+                () -> prefs.edit().putBoolean("maxtube_buffer_v1", true).apply());
+    }
+'''
+
+
+def patch_buffer(root):
+    path = root / "mobile/src/stmobile/java/com/newtube/mobile/player/Media3PlayerInitializer.java"
+    anchor = "        alignBufferDefaultOnce();\n    }\n"
+    if not path.is_file():
+        warn("buffer default: player file moved, kept MeeTube's default")
+        return
+    t = rd(path)
+    needed = ["PLAYER_PREFS_NAME", "KEY_BUFFER_USER_CHOSEN", "BUFFER_HIGHEST", "persistNow"]
+    player_data = next(iter(root.glob("**/prefs/PlayerData.java")), None)
+    pd = rd(player_data) if player_data else ""
+    if t.count(anchor) != 1 or "PLAYER_PREFS_NAME" not in t or not all(n in pd + t for n in needed[1:]):
+        warn("buffer default: MeeTube's code changed, kept MeeTube's default")
+        return
+    t = t.replace(anchor, "        alignBufferDefaultOnce();\n        maxTubeBufferOnce();\n    }\n" + BUFFER_METHOD, 1)
+    wr(path, t)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("root")
+    ap.add_argument("--rev", type=int, default=0)
+    ap.add_argument("--repo", required=True)
+    ap.add_argument("--github-output")
+    a = ap.parse_args()
+    must(0 <= a.rev <= 99, "rev must be 0..99")
+    root = pathlib.Path(a.root)
+    upstream, code, name = patch_gradle(root, a.rev)
+    patch_update_urls(root, a.repo)
+    n = rebrand_strings(root)
+    patch_source_link(root, a.repo)
+    patch_theme(root)
+    patch_buffer(root)
+    print(f"MaxTube {name}: versionCode {code} (MeeTube {upstream}, rev {a.rev}), {n} names changed, "
+          f"{len(warnings)} warnings")
+    if a.github_output:
+        with open(a.github_output, "a") as f:
+            f.write(f"code={code}\nname={name}\nupstream_code={upstream}\n")
+
+
+if __name__ == "__main__":
+    main()

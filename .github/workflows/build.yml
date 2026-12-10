@@ -1,0 +1,140 @@
+# MaxTube auto build: every 2 hours look for a new MeeTube release; when there is one, build
+# MaxTube from it (maxtube_patch.py: name only), sign it with MaxTube's own key and publish a
+# release with the APKs + maxtube.json. Installed MaxTube apps read that file and offer the update.
+# Secrets: MAXTUBE_JKS (the .jks, base64) and MAXTUBE_PROPS (keystore.properties). The key must
+# never change, or phones refuse the update.
+name: MaxTube auto build
+
+on:
+  schedule:
+    - cron: "23 */2 * * *"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "MeeTube version tag, e.g. v3.7.2 (empty = the newest)"
+        required: false
+        default: ""
+      rebuild:
+        description: "Build again even when this MeeTube version is already built"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: maxtube-build
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: yashoncode/meetube
+  # SHA-256 of MaxTube's signing certificate: a build signed with anything else is never published
+  CERT_SHA256: 7da14a34c770118476ad187750b86eb08cc5c416153032cb96fb577c45efa536
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout MaxTube scripts
+        uses: actions/checkout@v4
+
+      - name: Is there a new MeeTube?
+        id: up
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REBUILD: ${{ inputs.rebuild }}
+        run: |
+          latest=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)
+          tag="${INPUT_TAG:-$latest}"
+          if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::unexpected MeeTube tag '$tag'"; exit 1; fi
+          n=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+                --jq "[.[] | select(.tag_name | startswith(\"$tag-m\"))] | length" | awk '{s+=$1} END {print s+0}')
+          echo "MeeTube $tag (newest: $latest), MaxTube builds of it so far: $n"
+          if [ "$n" -gt 0 ] && [ "$REBUILD" != "true" ]; then
+            echo "skip=1" >> "$GITHUB_OUTPUT"; echo "Already built - nothing to do."; exit 0
+          fi
+          {
+            echo "skip=0"; echo "tag=$tag"; echo "rev=$n"
+            echo "latest=$([ "$tag" = "$latest" ] && echo true || echo false)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Get MeeTube's source
+        if: steps.up.outputs.skip == '0'
+        run: git clone --depth 1 --branch "${{ steps.up.outputs.tag }}" --recurse-submodules "https://github.com/$UPSTREAM.git" src
+
+      - name: Set up JDK 21
+        if: steps.up.outputs.skip == '0'
+        uses: actions/setup-java@v4
+        with:
+          java-version: "21"
+          distribution: temurin
+
+      - name: Make it MaxTube
+        if: steps.up.outputs.skip == '0'
+        id: patch
+        run: python3 maxtube_patch.py src --rev "${{ steps.up.outputs.rev }}" --repo "$GITHUB_REPOSITORY" --github-output "$GITHUB_OUTPUT"
+
+      - name: Signing key
+        if: steps.up.outputs.skip == '0'
+        env:
+          MAXTUBE_JKS: ${{ secrets.MAXTUBE_JKS }}
+          MAXTUBE_PROPS: ${{ secrets.MAXTUBE_PROPS }}
+        run: |
+          if [ -z "$MAXTUBE_JKS" ] || [ -z "$MAXTUBE_PROPS" ]; then echo "::error::signing secrets missing"; exit 1; fi
+          echo "$MAXTUBE_JKS" | base64 --decode > "$RUNNER_TEMP/maxtube.jks"
+          { echo "storeFile=$RUNNER_TEMP/maxtube.jks"; printf '%s\n' "$MAXTUBE_PROPS" | grep -v '^storeFile='; } > src/keystore.properties
+
+      - name: Build
+        if: steps.up.outputs.skip == '0'
+        working-directory: src
+        run: |
+          chmod +x gradlew
+          ./gradlew :mobile:assembleStmobileRelease --no-daemon -x lint
+
+      - name: Check the APKs
+        if: steps.up.outputs.skip == '0'
+        run: |
+          rm -f src/keystore.properties "$RUNNER_TEMP/maxtube.jks"
+          mkdir dist
+          cp src/mobile/build/outputs/renamed_apks/stmobileRelease/MaxTube_*.apk dist/
+          ls -l dist
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          for apk in dist/*.apk; do
+            got=$("$apksigner" verify --print-certs "$apk" | grep -m1 'certificate SHA-256 digest' | awk '{print $NF}')
+            if [ "$got" != "$CERT_SHA256" ]; then echo "::error::$apk is not signed with MaxTube's key"; exit 1; fi
+            "$apksigner" verify "$apk"
+            aapt=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
+            "$aapt" dump badging "$apk" | head -n 1 | grep -q "name='com.maxtube.app' versionCode='${{ steps.patch.outputs.code }}'" \
+              || { echo "::error::$apk has the wrong package or version"; exit 1; }
+          done
+
+      - name: Publish
+        if: steps.up.outputs.skip == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.up.outputs.tag }}
+          REV: ${{ steps.up.outputs.rev }}
+          NAME: ${{ steps.patch.outputs.name }}
+          CODE: ${{ steps.patch.outputs.code }}
+          LATEST: ${{ steps.up.outputs.latest }}
+        run: |
+          ours="$TAG-m$REV"
+          curl -fsSL -o meetube.json "https://github.com/$UPSTREAM/releases/download/$TAG/meetube.json" || echo "::warning::no meetube.json upstream"
+          python3 make_manifest.py --upstream meetube.json --dist dist --tag "$ours" --name "$NAME" --code "$CODE" \
+            --repo "$GITHUB_REPOSITORY" --out dist/maxtube.json
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$ours/MaxTube_${NAME}"
+          {
+            echo "MaxTube $NAME (built from MeeTube $TAG, versionCode $CODE)"
+            echo
+            echo "| Phone | APK |"
+            echo "| :-- | :-- |"
+            echo "| Most phones | [arm64-v8a](${url}_arm64-v8a.apk) |"
+            echo "| Older / 32-bit phones | [armeabi-v7a](${url}_armeabi-v7a.apk) |"
+            echo "| Not sure (works on all) | [universal](${url}_universal.apk) |"
+            echo
+            echo "Source: MeeTube $TAG (https://github.com/$UPSTREAM/tree/$TAG, GPL-3.0) + maxtube_patch.py in this repository."
+          } > notes.md
+          gh release create "$ours" dist/* --repo "$GITHUB_REPOSITORY" --title "MaxTube $NAME" \
+            --notes-file notes.md --latest="$LATEST"
