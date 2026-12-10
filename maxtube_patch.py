@@ -201,9 +201,21 @@ def patch_about(root):
     if all(l in t for l in lines):
         for l in lines:
             t = t.replace(l, "", 1)
-        wr(path, t)
     else:
         warn("About: Creator card rows not found; the card stays")
+    # Issue reporters, Contributors and Source code rows go too (owner 2026-12-10). The License row stays:
+    # GPL-3.0 section 5(d) needs it, and the MaxTube repository it points to holds the source.
+    for start, end in (("rows.add(SettingsRow.page(R.drawable.ic_about_groups,", "ABOUT_REPORTERS));\n"),
+                       ("rows.add(SettingsRow.page(R.drawable.ic_about_handshake,", "ABOUT_CONTRIBUTORS));\n"),
+                       ("rows.add(icon(R.drawable.ic_about_code,", "about_source_code_url)))));\n")):
+        i = t.find(start)
+        j = t.find(end, i)
+        if i < 0 or j < 0:
+            warn(f"About: row {start[:45]} not found")
+            continue
+        i = t.rfind("\n", 0, i) + 1
+        t = t[:i] + t[j + len(end):]
+    wr(path, t)
 
 
 def patch_theme(root):
