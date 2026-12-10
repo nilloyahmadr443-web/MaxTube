@@ -18,6 +18,8 @@ import pathlib
 import re
 import sys
 
+import channel_tabs
+
 PACKAGE_OLD = 'applicationId "io.yash.meetube"'
 PACKAGE_NEW = 'applicationId "com.maxtube.app"'
 BRAND = re.compile(r"MeeTube")  # "MeeTube TV" -> "MaxTube TV" too (owner 2026-12-10)
@@ -329,6 +331,7 @@ def main():
     patch_source_link(root, a.repo)
     patch_tv_install(root, a.repo)
     patch_about(root)
+    channel_tabs.apply(root, rd, wr, warn)
     patch_theme(root)
     patch_buffer(root)
     patch_update_check(root)
