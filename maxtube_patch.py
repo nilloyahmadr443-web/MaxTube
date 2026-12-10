@@ -276,6 +276,100 @@ def patch_signin(root):
     wr(path, t)
 
 
+AUTO_SRC = pathlib.Path(__file__).resolve().parent / "app" / "MaxTubeAutoInstall.java"
+
+
+def patch_auto_install(root):
+    """Updates install themselves in the background (owner 2026-12-10): the hourly background check downloads
+    a new version and MaxTube installs it through PackageInstaller with no tap where Android allows it
+    (MaxTubeAutoInstall). A phone that still wants a confirmation gets one "tap to finish" notification."""
+    upd = root / "mobile/src/stmobile/java/com/newtube/mobile/update"
+    au, wk = upd / "AppUpdates.java", upd / "UpdateNotifyWorker.java"
+    man = root / "mobile/src/stmobile/AndroidManifest.xml"
+    if not (au.is_file() and wk.is_file() and man.is_file()):
+        warn("auto install: MeeTube's update files moved; updates stay manual")
+        return
+    a, w, m = rd(au), rd(wk), rd(man)
+    a_edits = [
+        ("    /**\n     * The system app that installs {@code view}'s APK",
+         "    /** MAXTUBE(auto install): the downloaded update, installed without the sheet. @return true when handed over */\n"
+         "    public boolean installQuietly() {\n"
+         "        if (mInfo == null || mInfo.apkPath == null || mInfo.versionCode <= mInstalledCode) {\n"
+         "            return false;\n"
+         "        }\n"
+         "        mPrefs.edit()\n"
+         "                .putInt(KEY_INSTALLING_CODE, mInfo.versionCode)\n"
+         "                .putString(KEY_INSTALLING_NOTES, toJson(mInfo.newReleases))\n"
+         "                .commit();\n"
+         "        return MaxTubeAutoInstall.install(mContext, mInfo.apkPath);\n"
+         "    }\n\n"
+         "    /**\n     * The system app that installs {@code view}'s APK"),
+        ("            } else {\n                UpdateDownloadService.postReady(mContext, mInfo);\n            }",
+         "            } else if (!installQuietly()) { // MAXTUBE(auto install)\n"
+         "                UpdateDownloadService.postReady(mContext, mInfo);\n            }"),
+    ]
+    w_edits = [
+        ("ExistingPeriodicWorkPolicy.KEEP,\n                new PeriodicWorkRequest.Builder(UpdateNotifyWorker.class, 12, TimeUnit.HOURS)",
+         "ExistingPeriodicWorkPolicy.UPDATE, // MAXTUBE: hourly, so updates arrive by themselves\n"
+         "                new PeriodicWorkRequest.Builder(UpdateNotifyWorker.class, 1, TimeUnit.HOURS)"),
+        ("        await(answered, CHECK_TIMEOUT_S);\n",
+         "        await(answered, CHECK_TIMEOUT_S);\n"
+         "        // MAXTUBE(auto install): with the app in the background, download the update and install it\n"
+         "        if (!inForeground()) {\n"
+         "            CountDownLatch fetched = new CountDownLatch(1);\n"
+         "            AppUpdates.Listener progress = () -> {\n"
+         "                if (updates.getPhase() != AppUpdates.Phase.DOWNLOADING) {\n"
+         "                    fetched.countDown();\n"
+         "                }\n"
+         "            };\n"
+         "            main.post(() -> {\n"
+         "                if (updates.getPhase() == AppUpdates.Phase.AVAILABLE) {\n"
+         "                    updates.addListener(progress);\n"
+         "                    updates.download(); // when it lands, AppUpdates installs it (app not in front)\n"
+         "                    if (updates.getPhase() != AppUpdates.Phase.DOWNLOADING) {\n"
+         "                        fetched.countDown();\n"
+         "                    }\n"
+         "                } else {\n"
+         "                    if (updates.getPhase() == AppUpdates.Phase.READY) {\n"
+         "                        updates.installQuietly();\n"
+         "                    }\n"
+         "                    fetched.countDown();\n"
+         "                }\n"
+         "            });\n"
+         "            await(fetched, 9 * 60);\n"
+         "            main.post(() -> updates.removeListener(progress));\n"
+         "        }\n"),
+    ]
+    for old, new in a_edits:
+        if a.count(old) != 1:
+            warn("auto install: AppUpdates changed; updates stay manual")
+            return
+        a = a.replace(old, new)
+    for old, new in w_edits:
+        if w.count(old) != 1:
+            warn("auto install: UpdateNotifyWorker changed; updates stay manual")
+            return
+        w = w.replace(old, new)
+    end = "    </application>"
+    if m.count(end) != 1:
+        warn("auto install: manifest changed; updates stay manual")
+        return
+    m = m.replace(end, '        <!-- MAXTUBE(auto install): the result of an update MaxTube installed itself -->\n'
+                       '        <receiver android:name="com.newtube.mobile.update.MaxTubeAutoInstall" android:exported="false" />\n' + end)
+    wr(au, a)
+    wr(wk, w)
+    wr(man, m)
+    wr(upd / "MaxTubeAutoInstall.java", AUTO_SRC.read_text(encoding="utf-8"))
+    for d, ch, title, text in (("values", "Automatic updates", "MaxTube update ready", "Tap to finish installing the new version"),
+                               ("values-bn", "স্বয়ংক্রিয় আপডেট", "MaxTube-এর আপডেট প্রস্তুত", "নতুন ভার্সন ইনস্টল শেষ করতে চাপ দিন")):
+        path = root / "mobile/src/stmobile/res" / d / "maxtube_update.xml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        wr(path, '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
+                 f'    <string name="maxtube_auto_update_channel">{ch}</string>\n'
+                 f'    <string name="maxtube_auto_update_title">{title}</string>\n'
+                 f'    <string name="maxtube_auto_update_text">{text}</string>\n</resources>\n')
+
+
 def patch_you_support(root):
     """You page: no "Support MaxTube" pill at the bottom (owner 2026-12-10)."""
     path = root / "mobile/src/stmobile/java/com/newtube/mobile/ui/browse/MobileBrowseActivity.java"
@@ -399,6 +493,7 @@ def main():
     patch_about(root)
     patch_you_support(root)
     patch_signin(root)
+    patch_auto_install(root)
     channel_tabs.apply(root, rd, wr, warn)
     patch_theme(root)
     patch_buffer(root)
