@@ -212,6 +212,16 @@ def patch_buffer(root):
     wr(path, t)
 
 
+def patch_update_check(root):
+    """The app looks for a new MaxTube every 10 minutes (on start / back on Home) instead of every hour."""
+    path = root / "mobile/src/stmobile/java/com/newtube/mobile/update/AppUpdates.java"
+    old = "private static final long AUTO_CHECK_MS = 60 * 60 * 1_000L;"
+    if not path.is_file() or rd(path).count(old) != 1:
+        warn("update check: MeeTube's code changed, kept MeeTube's interval")
+        return
+    wr(path, rd(path).replace(old, "private static final long AUTO_CHECK_MS = 10 * 60 * 1_000L; // MAXTUBE: every 10 min", 1))
+
+
 REMOTE_SRC = pathlib.Path(__file__).resolve().parent / "app" / "MaxTubeRemote.java"
 
 
@@ -256,6 +266,7 @@ def main():
     patch_source_link(root, a.repo)
     patch_theme(root)
     patch_buffer(root)
+    patch_update_check(root)
     patch_remote(root, a.panel)
     print(f"MaxTube {name}: versionCode {code} (MeeTube {upstream}, rev {a.rev}), {n} names changed, "
           f"{len(warnings)} warnings")
