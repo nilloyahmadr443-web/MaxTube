@@ -75,6 +75,10 @@ jobs:
         with:
           java-version: "21"
           distribution: temurin
+          cache: gradle
+          cache-dependency-path: |
+            src/**/*.gradle*
+            src/**/gradle-wrapper.properties
 
       - name: Make it MaxTube
         if: steps.up.outputs.skip == '0'
@@ -147,8 +151,6 @@ jobs:
   tv:
     runs-on: ubuntu-latest
     timeout-minutes: 120
-    needs: build
-    if: ${{ !cancelled() }}
     env:
       TV_UPSTREAM: yashoncode/meetube-tv
     steps:
@@ -182,6 +184,10 @@ jobs:
         with:
           java-version: "17"
           distribution: temurin
+          cache: gradle
+          cache-dependency-path: |
+            src/**/*.gradle*
+            src/**/gradle-wrapper.properties
 
       - name: Make it MaxTube TV
         if: steps.up.outputs.skip == '0'
