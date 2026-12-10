@@ -481,6 +481,8 @@ def main():
     ap.add_argument("--repo", required=True)
     ap.add_argument("--panel", default="")
     ap.add_argument("--github-output")
+    ap.add_argument("--strict", action="store_true",
+                    help="fail on any warning: a MeeTube change one of MaxTube's changes no longer fits is never published")
     a = ap.parse_args()
     must(0 <= a.rev <= 99, "rev must be 0..99")
     root = pathlib.Path(a.root)
@@ -501,6 +503,11 @@ def main():
     patch_remote(root, a.panel)
     print(f"MaxTube {name}: versionCode {code} (MeeTube {upstream}, rev {a.rev}), {n} names changed, "
           f"{len(warnings)} warnings")
+    if warnings and a.strict:
+        for w in warnings:
+            print("::error::" + w)
+        sys.exit("MAXTUBE PATCH STOPPED: one of MaxTube's changes no longer fits MeeTube's new code - "
+                 "nothing is published, phones keep the current MaxTube until maxtube_patch.py is updated")
     if a.github_output:
         with open(a.github_output, "a") as f:
             f.write(f"code={code}\nname={name}\nupstream_code={upstream}\n")

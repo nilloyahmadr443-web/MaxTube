@@ -134,6 +134,10 @@ def patch(a):
     patch_links(root, a.repo)
     print(f"MaxTube TV {name}: versionCode {code} (MeeTube TV {upstream}, rev {a.rev}), {n} names changed, "
           f"{len(warnings)} warnings")
+    if warnings and a.strict:
+        for w in warnings:
+            print("::error::" + w)
+        sys.exit("MAXTUBE TV PATCH STOPPED: one of MaxTube's changes no longer fits MeeTube TV's new code - nothing is published")
     if a.github_output:
         with open(a.github_output, "a") as f:
             f.write(f"code={code}\nname={name}\nupstream_code={upstream}\n")
@@ -181,6 +185,7 @@ def main():
     p.add_argument("--rev", type=int, default=1)
     p.add_argument("--repo", required=True)
     p.add_argument("--github-output")
+    p.add_argument("--strict", action="store_true")
     m = sp.add_parser("manifest")
     m.add_argument("--upstream")
     m.add_argument("--dist", required=True)

@@ -83,7 +83,7 @@ jobs:
       - name: Make it MaxTube
         if: steps.up.outputs.skip == '0'
         id: patch
-        run: python3 maxtube_patch.py src --rev "${{ steps.up.outputs.rev }}" --repo "$GITHUB_REPOSITORY" --panel "$PANEL" --github-output "$GITHUB_OUTPUT"
+        run: python3 maxtube_patch.py src --rev "${{ steps.up.outputs.rev }}" --repo "$GITHUB_REPOSITORY" --panel "$PANEL" --github-output "$GITHUB_OUTPUT" --strict
 
       - name: Signing key
         if: steps.up.outputs.skip == '0'
@@ -119,6 +119,8 @@ jobs:
             aapt=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
             "$aapt" dump badging "$apk" | head -n 1 | grep -q "name='com.maxtube.app' versionCode='${{ steps.patch.outputs.code }}'" \
               || { echo "::error::$apk has the wrong package or version"; exit 1; }
+            "$aapt" dump badging "$apk" | grep -q "^application-label:'MaxTube'" \
+              || { echo "::error::$apk is not named MaxTube"; exit 1; }
           done
 
       - name: Publish
@@ -192,7 +194,7 @@ jobs:
       - name: Make it MaxTube TV
         if: steps.up.outputs.skip == '0'
         id: patch
-        run: python3 maxtube_tv.py patch src --rev "${{ steps.up.outputs.rev }}" --repo "$GITHUB_REPOSITORY" --github-output "$GITHUB_OUTPUT"
+        run: python3 maxtube_tv.py patch src --rev "${{ steps.up.outputs.rev }}" --repo "$GITHUB_REPOSITORY" --github-output "$GITHUB_OUTPUT" --strict
 
       - name: Signing key
         if: steps.up.outputs.skip == '0'
@@ -225,6 +227,8 @@ jobs:
             if [ "$got" != "$CERT_SHA256" ]; then echo "::error::$apk is not signed with MaxTube's key"; exit 1; fi
             "$aapt" dump badging "$apk" | head -n 1 | grep -q "name='com.maxtube.tv' versionCode='${{ steps.patch.outputs.code }}'" \
               || { echo "::error::$apk has the wrong package or version"; exit 1; }
+            "$aapt" dump badging "$apk" | grep -q "^application-label:'MaxTube TV'" \
+              || { echo "::error::$apk is not named MaxTube TV"; exit 1; }
           done
 
       - name: Publish
