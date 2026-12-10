@@ -2,3 +2,4 @@
 keystore.properties
 src/
 dist/
+__pycache__/
