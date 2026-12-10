@@ -12,7 +12,8 @@ MeeTube's work, unchanged. All credit goes to MeeTube's developer and contributo
 3. builds and signs the app with MaxTube's key, and
 4. publishes a release here with one `MaxTube.apk` (works on every phone) and `maxtube.json` (`make_manifest.py`).
 
-Download link that always gives the newest version: https://github.com/nilloyahmadr443-web/MaxTube/releases/latest/download/MaxTube.apk
+Download page (Bangla): https://maxtube.nilloyahmadr443.workers.dev (`site/`, Cloudflare Worker `maxtube`).
+Direct link that always gives the newest version: https://github.com/nilloyahmadr443-web/MaxTube/releases/latest/download/MaxTube.apk
 
 Installed MaxTube apps read `maxtube.json` from the latest release and offer the update
 (Settings → About → Check for updates).
