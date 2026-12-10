@@ -15,7 +15,7 @@ import pathlib
 import re
 
 ABIS = ["arm64-v8a", "armeabi-v7a", "x86"]
-BRAND = re.compile(r"MeeTube(?! ?TV)")
+BRAND = re.compile(r"MeeTube")
 MUSIC = re.compile(r"MeeTune(Mix)?")
 
 

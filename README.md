@@ -18,6 +18,15 @@ Direct link that always gives the newest version: https://github.com/nilloyahmad
 Installed MaxTube apps read `maxtube.json` from the latest release and offer the update
 (Settings → About → Check for updates).
 
+## MaxTube TV
+
+The same workflow (job `tv`) watches [MeeTube TV](https://github.com/yashoncode/meetube-tv) (tags `tv-vX.Y.Z`).
+For a new one it runs `maxtube_tv.py patch` (name MeeTube TV → MaxTube TV, package `com.maxtube.tv`),
+builds and signs with the same key, publishes release `tv-vX.Y.Z-mN` (never marked "latest", so phones keep
+getting `MaxTube.apk`) with `MaxTubeTV_<version>_{armeabi-v7a,arm64-v8a,universal}.apk`, and commits
+`maxtube_tv.json` (the TVs' update file) to `main`. MaxTube's Settings → About → "Install on my TV" installs
+the newest of these releases over Wi-Fi; the download page links it at `/MaxTube-TV.apk`.
+
 ## License
 
 GPL-3.0, like MeeTube (see `LICENSE`). The full source of every MaxTube release is MeeTube's source at

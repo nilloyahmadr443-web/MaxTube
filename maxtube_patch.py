@@ -7,7 +7,7 @@ Must-have changes (the build stops when one cannot be made):
   * package name io.yash.meetube -> com.maxtube.app (MaxTube installs next to MeeTube)
   * versionCode = MeeTube's versionCode * 100 + rev (always higher than the MaxTube before it)
   * the in-app updater reads MaxTube's own update file (this repo's latest release)
-  * the shown name MeeTube -> MaxTube in the app's texts ("MeeTube TV" and the credits stay)
+  * the shown name MeeTube -> MaxTube in the app's texts (also "MaxTube TV"; the credits stay)
 Nice-to-have changes (skipped with a warning when MeeTube's code moved):
   * light/dark follows the phone by default
   * 2-minute video buffer by default (the user's own choice in Settings is kept)
@@ -20,13 +20,13 @@ import sys
 
 PACKAGE_OLD = 'applicationId "io.yash.meetube"'
 PACKAGE_NEW = 'applicationId "com.maxtube.app"'
-BRAND = re.compile(r"MeeTube(?! ?TV)")
+BRAND = re.compile(r"MeeTube")  # "MeeTube TV" -> "MaxTube TV" too (owner 2026-12-10)
 # MeeTube's music side "MeeTune" is called MaxMusic (owner 2026-12-10); "MeeTuneMix" -> "MaxMusic Mix".
 MUSIC = re.compile(r"MeeTune(Mix)?")
 MUSIC_NAME = "MaxMusic"
 # String names whose MeeTube must stay: reports, credits and thanks go to MeeTube's developer.
 SKIP = re.compile(r"^(mobile_report_.*|mobile_about_star|mobile_about_share_text|mobile_about_credit_.*|"
-                  r"mobile_about_tv_.*|mobile_update_notify_love|mobile_about_contributors.*|"
+                  r"mobile_update_notify_love|mobile_about_contributors.*|"
                   r"mobile_about_reporters_note)$")
 ELEMENT = re.compile(r'<(string|plurals|string-array)\b([^>]*)>(.*?)</\1>', re.S)
 
@@ -155,6 +155,40 @@ def patch_source_link(root, repo):
     wr(path, t2)
 
 
+def patch_tv_install(root, repo):
+    """Install on TV / About card: MaxTube TV from this repo's tv-v* releases (maxtube_tv.py builds them)."""
+    base = root / "mobile" / "src" / "stmobile"
+    tv = base / "java" / "com" / "newtube" / "mobile" / "ui" / "settings" / "TvInstall.java"
+    if not tv.is_file():
+        warn("TvInstall.java not found; Install on TV stays MeeTube TV's")
+        return
+    t = rd(tv)
+    old_rel = '"https://api.github.com/repos/yashoncode/meetube-tv/releases?per_page=30"'
+    reps = [(old_rel, f'"https://api.github.com/repos/{repo}/releases?per_page=100"'),
+            ('"monkey -p io.yash.meetube.tv ', '"monkey -p com.maxtube.tv '),
+            ('release.getString("tag_name").substring(4);', 'release.getString("tag_name").substring(4).replaceFirst("-m\\\\d+$", "");')]
+    for a, b in reps:
+        if a in t:
+            t = t.replace(a, b)
+        else:
+            warn(f"TvInstall: {a[:40]} not found")
+    t = t.replace('setRequestProperty("User-Agent", "MeeTube")', 'setRequestProperty("User-Agent", "MaxTube")')
+    wr(tv, t)
+    pages = base / "java" / "com" / "newtube" / "mobile" / "ui" / "settings" / "SettingsPages.java"
+    if pages.is_file():
+        p = rd(pages)
+        n = p.count('"https://github.com/yashoncode/meetube-tv"')
+        if n:
+            wr(pages, p.replace('"https://github.com/yashoncode/meetube-tv"', f'"https://github.com/{repo}"'))
+        else:
+            warn("SettingsPages: MeeTube TV link not found")
+    for xml in base.glob("res/values*/strings_mobile.xml"):
+        s = rd(xml)
+        s2 = re.sub(r'(name="mobile_about_tv_repo_url"[^>]*>)[^<]*<', rf"\g<1>github.com/{repo}<", s)
+        if s2 != s:
+            wr(xml, s2)
+
+
 def patch_theme(root):
     path = root / "mobile/src/stmobile/java/com/newtube/mobile/ui/common/ThemeMode.java"
     old = ("        if (!prefs.contains(KEY_MODE)) {\n"
@@ -264,6 +298,7 @@ def main():
     n = rebrand_strings(root)
     patch_music_code(root)
     patch_source_link(root, a.repo)
+    patch_tv_install(root, a.repo)
     patch_theme(root)
     patch_buffer(root)
     patch_update_check(root)

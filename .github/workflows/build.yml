@@ -136,3 +136,113 @@ jobs:
           } > notes.md
           gh release create "$ours" dist/* --repo "$GITHUB_REPOSITORY" --title "MaxTube $NAME" \
             --notes-file notes.md --latest="$LATEST"
+
+  # MaxTube TV (owner 2026-12-10): the same for MeeTube TV (yashoncode/meetube-tv, tags tv-vX.Y.Z).
+  # Release tv-vX.Y.Z-mN (never marked "latest", so phones keep getting MaxTube.apk) with the TV APKs;
+  # maxtube_tv.json (the TVs' update file) is committed to main. MaxTube's Install on TV reads these releases.
+  tv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    needs: build
+    if: ${{ !cancelled() }}
+    env:
+      TV_UPSTREAM: yashoncode/meetube-tv
+    steps:
+      - name: Checkout MaxTube scripts
+        uses: actions/checkout@v4
+
+      - name: Is there a new MeeTube TV?
+        id: up
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REBUILD: ${{ inputs.rebuild }}
+        run: |
+          tag=$(gh api "repos/$TV_UPSTREAM/releases?per_page=30" \
+                  --jq '[.[] | select((.draft | not) and (.prerelease | not) and (.tag_name | test("^tv-v[0-9]+\\.[0-9]+\\.[0-9]+$")))][0].tag_name')
+          if ! [[ "$tag" =~ ^tv-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then echo "::error::unexpected MeeTube TV tag '$tag'"; exit 1; fi
+          n=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate \
+                --jq "[.[] | select(.tag_name | startswith(\"$tag-m\"))] | length" | awk '{s+=$1} END {print s+0}')
+          echo "MeeTube TV $tag, MaxTube TV builds of it so far: $n"
+          if [ "$n" -gt 0 ] && [ "$REBUILD" != "true" ]; then
+            echo "skip=1" >> "$GITHUB_OUTPUT"; echo "Already built - nothing to do."; exit 0
+          fi
+          { echo "skip=0"; echo "tag=$tag"; echo "rev=$((n + 1))"; } >> "$GITHUB_OUTPUT"
+
+      - name: Get MeeTube TV's source
+        if: steps.up.outputs.skip == '0'
+        run: git clone --depth 1 --branch "${{ steps.up.outputs.tag }}" --recurse-submodules "https://github.com/$TV_UPSTREAM.git" src
+
+      - name: Set up JDK 17
+        if: steps.up.outputs.skip == '0'
+        uses: actions/setup-java@v4
+        with:
+          java-version: "17"
+          distribution: temurin
+
+      - name: Make it MaxTube TV
+        if: steps.up.outputs.skip == '0'
+        id: patch
+        run: python3 maxtube_tv.py patch src --rev "${{ steps.up.outputs.rev }}" --repo "$GITHUB_REPOSITORY" --github-output "$GITHUB_OUTPUT"
+
+      - name: Signing key
+        if: steps.up.outputs.skip == '0'
+        env:
+          MAXTUBE_SIGNING: ${{ secrets.MAXTUBE_SIGNING }}
+        run: |
+          if [ -z "$MAXTUBE_SIGNING" ]; then echo "::error::secret MAXTUBE_SIGNING is missing"; exit 1; fi
+          mkdir -p "$RUNNER_TEMP/key"
+          echo "$MAXTUBE_SIGNING" | tr -d ' \r\n' | base64 --decode | tar -xz -C "$RUNNER_TEMP/key"
+          { echo "storeFile=$RUNNER_TEMP/key/maxtube.jks"; grep -v '^storeFile=' "$RUNNER_TEMP/key/keystore.properties"; } > src/keystore.properties
+
+      - name: Build
+        if: steps.up.outputs.skip == '0'
+        working-directory: src
+        run: |
+          chmod +x gradlew
+          ./gradlew :smarttubetv:assembleStstableRelease --no-daemon -x lint
+
+      - name: Check the APKs
+        if: steps.up.outputs.skip == '0'
+        run: |
+          rm -rf src/keystore.properties "$RUNNER_TEMP/key"
+          mkdir dist
+          cp src/smarttubetv/build/outputs/apk/ststable/release/MaxTubeTV_*.apk dist/
+          ls -l dist
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          aapt=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -n 1)
+          for apk in dist/*.apk; do
+            got=$("$apksigner" verify --print-certs "$apk" | grep -m1 'certificate SHA-256 digest' | awk '{print $NF}')
+            if [ "$got" != "$CERT_SHA256" ]; then echo "::error::$apk is not signed with MaxTube's key"; exit 1; fi
+            "$aapt" dump badging "$apk" | head -n 1 | grep -q "name='com.maxtube.tv' versionCode='${{ steps.patch.outputs.code }}'" \
+              || { echo "::error::$apk has the wrong package or version"; exit 1; }
+          done
+
+      - name: Publish
+        if: steps.up.outputs.skip == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.up.outputs.tag }}
+          REV: ${{ steps.up.outputs.rev }}
+          NAME: ${{ steps.patch.outputs.name }}
+          CODE: ${{ steps.patch.outputs.code }}
+        run: |
+          ours="$TAG-m$REV"
+          curl -fsSL -o meetube_tv.json "https://raw.githubusercontent.com/$TV_UPSTREAM/$TAG/meetube_tv.json" || echo "::warning::no meetube_tv.json upstream"
+          python3 maxtube_tv.py manifest --upstream meetube_tv.json --dist dist --tag "$ours" --name "$NAME" --code "$CODE" \
+            --repo "$GITHUB_REPOSITORY" --out maxtube_tv.json
+          {
+            echo "MaxTube TV $NAME (built from MeeTube TV $TAG, versionCode $CODE)"
+            echo
+            echo "Easiest: MaxTube on your phone > Settings > About > Install on my TV."
+            echo "Or download the APK: [universal](https://github.com/$GITHUB_REPOSITORY/releases/download/$ours/MaxTubeTV_${NAME}_universal.apk) (works on every TV)"
+            echo
+            echo "Source: MeeTube TV $TAG (https://github.com/$TV_UPSTREAM/tree/$TAG, GPL-3.0) + maxtube_tv.py in this repository."
+          } > notes.md
+          gh release create "$ours" dist/*.apk --repo "$GITHUB_REPOSITORY" --title "MaxTube TV $NAME" \
+            --notes-file notes.md --latest=false
+          # the TVs' in-app updater reads maxtube_tv.json from main
+          git config user.name "nilloyahmadr443-web"
+          git config user.email "nilloyahmadr443-web@users.noreply.github.com"
+          git add maxtube_tv.json
+          git commit -m "MaxTube TV $NAME ($ours)"
+          for i in 1 2 3; do git pull --rebase -q origin main && git push -q origin HEAD:main && break; sleep 5; done
