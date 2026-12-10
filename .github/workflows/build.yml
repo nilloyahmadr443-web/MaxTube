@@ -15,7 +15,11 @@ on:
         required: false
         default: ""
       rebuild:
-        description: "Build again even when this MeeTube version is already built"
+        description: "Build the phone app again even when this MeeTube version is already built"
+        type: boolean
+        default: false
+      tv_rebuild:
+        description: "Build MaxTube TV again even when this MeeTube TV version is already built"
         type: boolean
         default: false
 
@@ -155,7 +159,7 @@ jobs:
         id: up
         env:
           GH_TOKEN: ${{ github.token }}
-          REBUILD: ${{ inputs.rebuild }}
+          REBUILD: ${{ inputs.tv_rebuild }}
         run: |
           tag=$(gh api "repos/$TV_UPSTREAM/releases?per_page=30" \
                   --jq '[.[] | select((.draft | not) and (.prerelease | not) and (.tag_name | test("^tv-v[0-9]+\\.[0-9]+\\.[0-9]+$")))][0].tag_name')

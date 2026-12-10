@@ -189,6 +189,23 @@ def patch_tv_install(root, repo):
             wr(xml, s2)
 
 
+def patch_about(root):
+    """About: no Creator card (photo, coffee, Star/Share/Send log) - owner 2026-12-10. Source code + License rows stay."""
+    path = root / "mobile" / "src" / "stmobile" / "java" / "com" / "newtube" / "mobile" / "ui" / "settings" / "SettingsPages.java"
+    if not path.is_file():
+        warn("SettingsPages.java not found; the Creator card stays")
+        return
+    t = rd(path)
+    lines = ['        rows.add(SettingsRow.header(context.getString(R.string.mobile_about_creator)));\n',
+             '        rows.add(SettingsRow.custom(context.getString(R.string.mobile_about_dev_name), SettingsPages::aboutCard));\n']
+    if all(l in t for l in lines):
+        for l in lines:
+            t = t.replace(l, "", 1)
+        wr(path, t)
+    else:
+        warn("About: Creator card rows not found; the card stays")
+
+
 def patch_theme(root):
     path = root / "mobile/src/stmobile/java/com/newtube/mobile/ui/common/ThemeMode.java"
     old = ("        if (!prefs.contains(KEY_MODE)) {\n"
@@ -299,6 +316,7 @@ def main():
     patch_music_code(root)
     patch_source_link(root, a.repo)
     patch_tv_install(root, a.repo)
+    patch_about(root)
     patch_theme(root)
     patch_buffer(root)
     patch_update_check(root)
