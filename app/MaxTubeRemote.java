@@ -304,8 +304,68 @@ public final class MaxTubeRemote {
                 return true;
             }
             default:
+                return (key.startsWith("mm") || key.startsWith("mt")) && applyMusic(key, v);
+        }
+    }
+
+    /**
+     * MaxMusic (MeeTube's music side, "MeeTune") keeps its settings in the SharedPreferences file
+     * "meetune". The panel's key prefix gives the type (mmb_ boolean, mmi_ int, mmf_ float, mms_ text)
+     * and the rest is MeeTune's own preference name; mm_eq turns the Equalizer off (-1) or on a preset.
+     */
+    private static boolean applyMusic(String key, Object v) {
+        // mm* = MaxMusic's file; mt* = MaxTube's own top bar (brand pill name: NavTabs, "meetube_nav_tabs").
+        SharedPreferences mt = sApp.getSharedPreferences(key.startsWith("mt") ? "meetube_nav_tabs" : "meetune",
+                Context.MODE_PRIVATE);
+        if ("mm_eq".equals(key)) {
+            int preset = Integer.parseInt(String.valueOf(v));
+            if (preset < -1 || preset > 12) {
+                return false;
+            }
+            SharedPreferences.Editor e = mt.edit().putBoolean("eq_enabled", preset >= 0);
+            if (preset >= 0) {
+                e.putInt("eq_mode", 1).putInt("eq_preset", preset);
+            }
+            e.commit();
+            try {
+                Method m = Class.forName("com.newtube.mobile.ui.meetune.MeeTuneEq").getDeclaredMethod("apply", Context.class);
+                m.setAccessible(true);
+                m.invoke(null, sApp);
+            } catch (Throwable ignored) {
+                // takes effect with the next song / start
+            }
+            return true;
+        }
+        int cut = key.indexOf('_');
+        String name = cut > 0 ? key.substring(cut + 1) : "";
+        if (!name.matches("[a-z0-9_]{2,40}")) {
+            return false;
+        }
+        SharedPreferences.Editor e = mt.edit();
+        String prefix = key.substring(0, cut);
+        switch (prefix.length() == 3 ? "mm" + prefix.charAt(2) : "") {
+            case "mmb":
+                e.putBoolean(name, Boolean.TRUE.equals(v) || "true".equals(String.valueOf(v)));
+                break;
+            case "mmi":
+                e.putInt(name, (int) Math.round(Double.parseDouble(String.valueOf(v))));
+                break;
+            case "mmf":
+                e.putFloat(name, (float) Double.parseDouble(String.valueOf(v)));
+                break;
+            case "mms": {
+                String s = String.valueOf(v == null || v == JSONObject.NULL ? "" : v).trim();
+                if (s.length() > 15) {
+                    return false;
+                }
+                e.putString(name, s);
+                break;
+            }
+            default:
                 return false;
         }
+        e.commit();
+        return true;
     }
 
     private static void call(String cls, String name, Class<?>[] types, Object... args) throws Exception {

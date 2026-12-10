@@ -5,6 +5,7 @@
 // app version, Android version, phone model, language and the country Cloudflare sees.
 import { PAGE, SCRIPT } from "./page.js";
 import { ICON_PNG } from "./icons.js";
+import { MM_ITEMS, mmRule } from "./mm.js";
 
 export const ICONS = ["Default", "Classic", "Fantasy", "GlassHeart", "Ruby", "Play", "PlayDark", "Blaze",
   "RedCrt", "Chrome", "PixelPlay", "StarryNight", "ViceCity"];
@@ -23,6 +24,10 @@ export const DEFAULT_CONFIG = {
     buffer: { v: "highest", rev: 0 },
     icon: { v: "Default", rev: 0 },
     icon_bg: { v: "", rev: 0 },
+    mtb_brand_name: { v: true, rev: 0 },
+    mts_brand_label: { v: "", rev: 0 },
+    // MaxMusic (the music side): see mm.js
+    ...Object.fromEntries(MM_ITEMS.map((i) => [i.k, { v: i.def, rev: 0 }])),
   },
   notice: null,
   profile: null,
@@ -38,6 +43,9 @@ const SETTING_RULES = {
   // MeeTube's built-in launcher icons (AppIcon.ICONS) and their plates ("" = black).
   icon: (v) => ICONS.includes(v),
   icon_bg: (v) => ["", "White", "Red", "Glass"].includes(v),
+  mtb_brand_name: (v) => typeof v === "boolean",
+  mts_brand_label: (v) => typeof v === "string" && v.length <= 15 && !/[\u0000-\u001f]/.test(v),
+  ...Object.fromEntries(MM_ITEMS.map((i) => [i.k, mmRule(i)])),
 };
 
 let ready = false;

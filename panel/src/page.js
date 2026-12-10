@@ -1,4 +1,6 @@
 // The admin panel page (Bangla). Served as "/" + "/app.js" (no inline script: strict CSP).
+import { MM_GROUPS } from "./mm.js";
+
 export const PAGE = `<!doctype html>
 <html lang="bn">
 <head>
@@ -85,10 +87,12 @@ label.f{display:block;margin-top:10px;font-size:13px;color:var(--mut)}
     <div class="tabs">
       <button class="tab on" data-t="dash">ড্যাশবোর্ড</button>
       <button class="tab" data-t="settings">থিম ও সেটিংস</button>
+      <button class="tab" data-t="music">MaxMusic</button>
       <button class="tab" data-t="phones">ফোনগুলো</button>
     </div>
     <section id="t-dash"></section>
     <section id="t-settings" class="hide"></section>
+    <section id="t-music" class="hide"></section>
     <section id="t-phones" class="hide"></section>
   </div>
 </div>
@@ -122,7 +126,7 @@ $("logout").onclick=function(){api("/api/logout",{method:"POST"}).then(showLogin
 $("reload").onclick=function(){load();toast("নতুন তথ্য আনা হয়েছে")};
 Array.prototype.forEach.call(document.querySelectorAll(".tab"),function(b){b.onclick=function(){
   Array.prototype.forEach.call(document.querySelectorAll(".tab"),function(x){x.classList.toggle("on",x===b)});
-  ["dash","settings","phones"].forEach(function(t){$("t-"+t).classList.toggle("hide",t!==b.dataset.t)});
+  ["dash","settings","music","phones"].forEach(function(t){$("t-"+t).classList.toggle("hide",t!==b.dataset.t)});
   try{localStorage.setItem("mt_tab",b.dataset.t)}catch(e){}}});
 
 var S=null,C=null;
@@ -156,10 +160,22 @@ var SETS=[
  {k:"accent",t:"রং-থিম",d:"বাটন, আইকন আর হাইলাইটের রং।",o:[[0,"Ember (লাল)"],[1,"Sakura (গোলাপি)"],[2,"Sunset (কমলা)"],[3,"Honey (হলুদ)"],[4,"Jade (সবুজ)"],[5,"Ocean (নীল)"],[6,"Amethyst (বেগুনি)"],[7,"Pearl (সাদা)"]]},
  {k:"icon",img:1,t:"অ্যাপের আইকন",d:"ফোনের হোম স্ক্রিনের আইকন আর অ্যাপের ভেতরে MaxTube নামের পাশের লোগো। ফোনে বদলাবে অ্যাপ থেকে বের হওয়ার পর।",o:[["Default","Classic (Default)"],["Classic","Black Heart"],["Fantasy","Fantasy"],["GlassHeart","Glass Heart"],["Ruby","OG Glass"],["Play","OG Play"],["PlayDark","OG Neon"],["Blaze","Fiery Blaze"],["RedCrt","Red CRT"],["Chrome","Chrome Play"],["PixelPlay","Pixel Play"],["StarryNight","Starry Night"],["ViceCity","GTA VI"]]},
  {k:"icon_bg",sw:1,t:"আইকনের পেছনের রং",d:"শুধু প্রথম ৮টি আইকনের (Classic থেকে Fiery Blaze) জন্য। বাকি ৫টি পুরো ছবি, ওগুলোর পেছনের রং বদলায় না।",o:[["","কালো"],["White","সাদা"],["Red","লাল"],["Glass","কাচ"]]},
+ {k:"mtb_brand_name",t:"Home-এ লোগোর পাশে নাম",d:"বন্ধ করলে উপরে শুধু লোগো (আইকন) দেখাবে, \"MaxTube\" লেখা থাকবে না।",o:[[true,"নাম + লোগো"],[false,"শুধু লোগো"]]},
+ {k:"mts_brand_label",text:15,ph:"MaxTube",t:"লোগোর পাশের নাম",d:"খালি রাখলে \"MaxTube\" দেখাবে। সর্বোচ্চ ১৫ অক্ষর।"},
  {k:"liquid",t:"Liquid glass ইফেক্ট",d:"কাচের মতো ঝকঝকে ইফেক্ট। বন্ধ করলে সাধারণ ঝাপসা কাচ।",o:[[true,"চালু"],[false,"বন্ধ"]]},
  {k:"splash",t:"খোলার অ্যানিমেশন",d:"অ্যাপ খোলার সময় যে অ্যানিমেশন দেখায়।",o:[[1,"Glass tile"],[2,"Glass shadow"],[3,"Trace"],[4,"Pill"],[5,"Ripple"],[0,"বন্ধ"]]},
  {k:"buffer",t:"ভিডিও বাফার",d:"ভিডিও আগে থেকে কতটা নামিয়ে রাখবে। বেশি হলে নেট ধীর হলেও কম থামে।",o:[["low","কম"],["medium","মাঝারি"],["high","বেশি (৭৫ সেকেন্ড)"],["highest","সবচেয়ে বেশি (২ মিনিট)"]]}];
 var pick={};
+var MM=/*@MM*/[];
+function setHtml(s){var h='';var cur=C.settings[s.k];var sel=(s.k in pick)?pick[s.k]:cur.v;
+   h+='<div class="set"><h3>'+s.t+'</h3><div class="mut">'+s.d+' এখন: <span class="chip">'+esc(label(s,cur.v))+'</span>'+(cur.rev?' · সবার ফোনে প্রয়োগ হয়েছে '+bn(cur.rev)+' বার':'')+'</div>'+(s.text?'<div class="opts"><input type="text" maxlength="'+s.text+'" data-txt="'+s.k+'" value="'+esc(sel)+'" placeholder="'+(s.ph||"MaxMusic")+'"></div>':'<div class="opts">'+
+   s.o.map(function(o){return '<button class="opt'+(s.img?' ic':'')+(o[0]===sel?' on':'')+'" data-k="'+s.k+'" data-v=\''+esc(JSON.stringify(o[0]))+'\'>'+
+     (s.img?'<img src="/icon/'+o[0]+'.png" alt="" width="56" height="56"><br>':'')+(s.sw?'<i class="sw sw-'+(o[0]||"Black")+'"></i>':'')+esc(o[1])+'</button>'}).join("")+'</div>')+
+   '<div class="row"><button class="btn ghost" data-save="'+s.k+'">নতুন ইনস্টলের জন্য সংরক্ষণ</button><button class="btn" data-push="'+s.k+'">সবার ফোনে প্রয়োগ</button></div></div>';return h}
+function renderMusic(){var h='<div class="card"><h2>MaxMusic-এর ডিফল্ট সেটিংস</h2><p class="mut">MaxMusic (গানের অংশ)-এর Settings-এর সবকিছু। আগের মতোই: <b>নতুন ইনস্টলের জন্য সংরক্ষণ</b> = নতুন ইনস্টলে শুরুতে এটাই থাকবে; <b>সবার ফোনে প্রয়োগ</b> = যাঁদের অ্যাপ আছে, তাঁদের ফোনেও পরের বার খোলার সময় একবার বসে যাবে। পরে তাঁরা চাইলে নিজে বদলাতে পারবেন।</p></div>';
+  MM.forEach(function(g){h+='<div class="card"><h2>'+esc(g.t)+'</h2>';g.items.forEach(function(s){h+=setHtml(s)});h+='</div>'});
+  $("t-music").innerHTML=h}
+
 function profileCard(){var p=C.profile;
   return '<div class="card"><h2>আরও: অ্যাপের Settings-এর সবকিছু একসাথে (ঐচ্ছিক)</h2>'+
   '<p class="mut">অ্যাপের Settings-এ যা যা আছে — হোম, প্লেয়ার, ভিডিও মান, সাবটাইটেল, বাটন, থিম, আইকন সবকিছু — একসাথে নিয়ন্ত্রণ করুন:<br>'+
@@ -184,22 +200,18 @@ function bindProfile(){
   if($("pdel"))$("pdel").onclick=function(){if(!confirm("ফাইলটি মুছে ফেলবেন? যাঁদের ফোনে আগেই বসেছে, তাঁদের সেটিংস বদলাবে না।"))return;
     api("/api/admin/profile",{method:"DELETE"}).then(function(c){C=c;renderSettings();toast("ফাইলটি মুছে ফেলা হয়েছে")})}}
 function renderSettings(){if(!C)return;var h='<div class="card"><h2>ডিফল্ট থিম ও সেটিংস</h2><p class="mut">প্রতিটি সেটিং বেছে নিয়ে দুইভাবে সংরক্ষণ করা যায়:<br>• <b>নতুন ইনস্টলের জন্য</b> — যাঁরা এখন থেকে নতুন করে অ্যাপ ইনস্টল করবেন, তাঁরা শুরুতে এটাই পাবেন।<br>• <b>সবার ফোনে প্রয়োগ</b> — যাঁদের অ্যাপ আছে, তাঁদের ফোনেও পরের বার অ্যাপ খোলার সময় একবার এটা বসে যাবে। পরে তাঁরা চাইলে নিজে বদলাতে পারবেন।</p>';
-  SETS.forEach(function(s){var cur=C.settings[s.k];var sel=(s.k in pick)?pick[s.k]:cur.v;
-   h+='<div class="set"><h3>'+s.t+'</h3><div class="mut">'+s.d+' এখন: <span class="chip">'+esc(label(s,cur.v))+'</span>'+(cur.rev?' · সবার ফোনে প্রয়োগ হয়েছে '+bn(cur.rev)+' বার':'')+'</div><div class="opts">'+
-   s.o.map(function(o){return '<button class="opt'+(s.img?' ic':'')+(o[0]===sel?' on':'')+'" data-k="'+s.k+'" data-v=\''+esc(JSON.stringify(o[0]))+'\'>'+
-     (s.img?'<img src="/icon/'+o[0]+'.png" alt="" width="56" height="56"><br>':'')+(s.sw?'<i class="sw sw-'+(o[0]||"Black")+'"></i>':'')+esc(o[1])+'</button>'}).join("")+
-   '</div><div class="row"><button class="btn ghost" data-save="'+s.k+'">নতুন ইনস্টলের জন্য সংরক্ষণ</button><button class="btn" data-push="'+s.k+'">সবার ফোনে প্রয়োগ</button></div></div>'});
+  SETS.forEach(function(s){h+=setHtml(s)});
   h+='<div class="set"><h3>কত পর পর হিসাব পাঠাবে</h3><div class="mut">অ্যাপ খোলা থাকলে কত মিনিট পর পর প্যানেলে জানাবে (৫–১২০ মিনিট)। কম রাখলে "এখন ব্যবহার করছেন" বেশি সঠিক হয়।</div><div class="row" style="margin-top:10px"><input id="pingm" type="number" min="5" max="120" style="max-width:120px" value="'+C.ping_minutes+'"><button class="btn ghost" id="pingsave">সংরক্ষণ</button></div></div></div>';
   h+=profileCard();
-  $("t-settings").innerHTML=h;bindProfile();
+  $("t-settings").innerHTML=h;bindProfile();renderMusic();
   Array.prototype.forEach.call(document.querySelectorAll(".opt"),function(b){b.onclick=function(){pick[b.dataset.k]=JSON.parse(b.dataset.v);renderSettings()}});
   Array.prototype.forEach.call(document.querySelectorAll("[data-save],[data-push]"),function(b){b.onclick=function(){var k=b.dataset.save||b.dataset.push;var push=!!b.dataset.push;
-   var v=(k in pick)?pick[k]:C.settings[k].v;
+   var v=(k in pick)?pick[k]:C.settings[k].v;var tx=document.querySelector('[data-txt="'+k+'"]');if(tx)v=tx.value.trim();
    if(push&&!confirm("যাঁদের অ্যাপ আছে, তাঁদের সবার ফোনে পরের বার খোলার সময় এটা বসে যাবে। এগিয়ে যাবেন?"))return;
    b.disabled=true;api("/api/admin/setting",{method:"PUT",body:JSON.stringify({key:k,v:v,push:push})}).then(function(c){C=c;delete pick[k];renderSettings();
     toast(push?"সবার ফোনে প্রয়োগের জন্য পাঠানো হয়েছে":"নতুন ইনস্টলের জন্য সংরক্ষণ করা হয়েছে")}).catch(function(){toast("দুঃখিত, সংরক্ষণ করা যায়নি");b.disabled=false})}});
   $("pingsave").onclick=function(){var m=parseInt($("pingm").value,10);api("/api/admin/ping",{method:"PUT",body:JSON.stringify({minutes:m})}).then(function(c){C=c;toast("সংরক্ষণ করা হয়েছে")}).catch(function(){toast("অনুগ্রহ করে ৫ থেকে ১২০-এর মধ্যে লিখুন")})};}
-function label(s,v){var o=s.o.filter(function(o){return o[0]===v})[0];return o?o[1]:String(v)}
+function label(s,v){if(s.text)return v||s.ph||"MaxMusic";var o=s.o.filter(function(o){return o[0]===v})[0];return o?o[1]:String(v)}
 
 function renderPhones(){var s=S;if(!s)return;
   $("t-phones").innerHTML='<div class="card"><h2>সাম্প্রতিক ফোন</h2><p class="mut">শেষ যাঁরা অ্যাপ খুলেছেন (সর্বোচ্চ ৬০টি)। প্রতিটি ফোন শুধু একটি এলোমেলো নম্বর দিয়ে চেনা যায়, কারো নাম-পরিচয় জানা যায় না।</p><div style="overflow-x:auto"><table><tr><th>ফোন</th><th>মডেল</th><th>ভার্সন</th><th>দেশ</th><th>শেষ খোলা</th><th>প্রথম</th><th>খুলেছেন</th></tr>'+
@@ -209,4 +221,4 @@ function render(){renderDash();renderSettings();renderPhones();
   var t;try{t=localStorage.getItem("mt_tab")}catch(e){}if(t){var b=document.querySelector('.tab[data-t="'+t+'"]');if(b)b.click()}}
 
 api("/api/me").then(function(m){m.admin?showApp():showLogin()}).catch(showLogin);
-})();`;
+})();`.replace("/*@MM*/[]", () => JSON.stringify(MM_GROUPS));
