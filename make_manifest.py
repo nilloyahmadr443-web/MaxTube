@@ -7,7 +7,7 @@
 Same format as MeeTube's (SharedModules appupdatechecker2 UpdateManifest): "package" with the
 download links and sizes per ABI, then one object per version with its versionCode and changelog.
 Version codes become MeeTube's x 100 (the newest one: --code), the links point at this repo's
-release, MeeTube -> MaxTube in the notes, and MeeTube's "buy me a coffee" line is left out.
+release, MeeTube -> MaxTube and MeeTune -> MaxMusic in the notes, and MeeTube's "buy me a coffee" line is left out.
 """
 import argparse
 import json
@@ -16,6 +16,7 @@ import re
 
 ABIS = ["arm64-v8a", "armeabi-v7a", "x86"]
 BRAND = re.compile(r"MeeTube(?! ?TV)")
+MUSIC = re.compile(r"MeeTune(Mix)?")
 
 
 def main():
@@ -59,7 +60,8 @@ def main():
             continue  # never offer anything newer than what this release holds
         for key, lines in entry.items():
             if key.startswith("changelog") and isinstance(lines, list):
-                lines = [BRAND.sub("MaxTube", str(x)) for x in lines]
+                lines = [MUSIC.sub(lambda m: "MaxMusic" + (" Mix" if m.group(1) else ""), BRAND.sub("MaxTube", str(x)))
+                         for x in lines]
                 if version == a.name and lines and ("coffee" in lines[-1].lower() or "❤" in lines[-1]):
                     lines = lines[:-1]  # MeeTube developer's donation line
                 out[key] = lines

@@ -21,6 +21,9 @@ import sys
 PACKAGE_OLD = 'applicationId "io.yash.meetube"'
 PACKAGE_NEW = 'applicationId "com.maxtube.app"'
 BRAND = re.compile(r"MeeTube(?! ?TV)")
+# MeeTube's music side "MeeTune" is called MaxMusic (owner 2026-12-10); "MeeTuneMix" -> "MaxMusic Mix".
+MUSIC = re.compile(r"MeeTune(Mix)?")
+MUSIC_NAME = "MaxMusic"
 # String names whose MeeTube must stay: reports, credits and thanks go to MeeTube's developer.
 SKIP = re.compile(r"^(mobile_report_.*|mobile_about_star|mobile_about_share_text|mobile_about_credit_.*|"
                   r"mobile_about_tv_.*|mobile_update_notify_love|mobile_about_contributors.*|"
@@ -88,11 +91,12 @@ def patch_update_urls(root, repo):
 
 def rebrand_strings(root):
     changed = 0
+    music_changed = [0]
     files = [p for base in (root / "mobile" / "src", root / "common" / "src")
              for p in base.glob("**/res/values*/*.xml")]
     for path in files:
         text = rd(path)
-        if "MeeTube" not in text:
+        if "MeeTube" not in text and "MeeTune" not in text:
             continue
 
         def sub(m):
@@ -101,13 +105,16 @@ def rebrand_strings(root):
             if name and SKIP.match(name.group(1)):
                 return m.group(0)
             body, n = BRAND.subn("MaxTube", m.group(3))
-            changed += n
+            body, n2 = MUSIC.subn(lambda x: MUSIC_NAME + (" Mix" if x.group(1) else ""), body)
+            changed += n + n2
+            music_changed[0] += n2
             return f"<{m.group(1)}{m.group(2)}>{body}</{m.group(1)}>"
 
         new = ELEMENT.sub(sub, text)
         if new != text:
             wr(path, new)
     must(changed > 50, f"only {changed} MeeTube names found in the texts")
+    must(music_changed[0] > 20, f"only {music_changed[0]} MeeTune names found in the texts")
     # the launcher name
     app = root / "mobile" / "src" / "main" / "res" / "values" / "strings.xml"
     t = rd(app)
@@ -115,6 +122,28 @@ def rebrand_strings(root):
     must('<![CDATA[MaxTube]]>' in t2, "app_name not set")
     wr(app, t2)
     return changed
+
+
+def patch_music_code(root):
+    """The few names written in MeeTube's code itself (not in the texts): Discord, the car, a file name."""
+    j = root / "mobile" / "src" / "stmobile" / "java" / "com" / "newtube" / "mobile"
+    edits = [
+        (j / "discord" / "DiscordPresence.java",
+         '.put("name", music ? "MeeTune" : "MeeTube")', f'.put("name", music ? "{MUSIC_NAME}" : "MaxTube")'),
+        (j / "ui" / "meetune" / "MeeTuneActivity.java",
+         'Intent.EXTRA_TITLE, "MeeTune library.json"', f'Intent.EXTRA_TITLE, "{MUSIC_NAME} library.json"'),
+        (j / "car" / "CarMediaService.java", 'folder(ROOT, "MeeTune")', f'folder(ROOT, "{MUSIC_NAME}")'),
+        (j / "car" / "CarMediaService.java", '"meetune", "mee", "tune",', '"meetune", "mee", "tune", "maxmusic", "max",'),
+    ]
+    for path, old, new in edits:
+        if not path.exists():
+            warn(f"{path.name} not found (MaxMusic name)")
+            continue
+        t = rd(path)
+        if old not in t:
+            warn(f"{path.name}: MeeTune name not found, left as is")
+            continue
+        wr(path, t.replace(old, new, 1))
 
 
 def patch_source_link(root, repo):
@@ -223,6 +252,7 @@ def main():
     upstream, code, name = patch_gradle(root, a.rev)
     patch_update_urls(root, a.repo)
     n = rebrand_strings(root)
+    patch_music_code(root)
     patch_source_link(root, a.repo)
     patch_theme(root)
     patch_buffer(root)
