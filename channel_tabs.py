@@ -284,8 +284,72 @@ HELPERS = r'''    /** MAXTUBE(channel tabs): where a section goes - YouTube's ta
         }
     }
 
+    /** MAXTUBE(shorts speed): the short whose video was last resolved ahead of a tap. */
+    @Nullable
+    private String mShortPrefetched;
+
+    /**
+     * MAXTUBE(shorts speed, owner 2026-12-10: "the first short takes long to open"): resolve a short's
+     * video (MeeTube's speculative /player prefetch) before the tap; the tap then opens from the cache.
+     */
+    private void prefetchShort(@Nullable Video v) {
+        if (v == null || v.videoId == null || v.isLocal() || isFinishing() || v.videoId.equals(mShortPrefetched)) return;
+        try {
+            if (com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager.instance().speculativePrefetchFormatInfo(v)) {
+                mShortPrefetched = v.videoId;
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** MAXTUBE(shorts speed): the Shorts tab on screen - its first short is the likeliest tap. */
+    private void prefetchFirstShort(@Nullable Section active) {
+        if (active == null || !active.shorts || active.videos.isEmpty()) return;
+        Video first = active.videos.get(0);
+        mGrid.postDelayed(() -> {
+            if (mSections.get(mActiveSectionId) == active) prefetchShort(first);
+        }, 400);
+    }
+
+    /** MAXTUBE(shorts speed): a finger resting on a short starts its video at once (a scroll does not). */
+    private void setupShortsPrefetch() {
+        final float slop = android.view.ViewConfiguration.get(this).getScaledTouchSlop();
+        final float[] down = new float[2];
+        final Video[] pressed = {null};
+        final Runnable fire = () -> prefetchShort(pressed[0]);
+        mGrid.addOnItemTouchListener(new RecyclerView.SimpleOnItemTouchListener() {
+            @Override
+            public boolean onInterceptTouchEvent(@NonNull RecyclerView rv, @NonNull MotionEvent e) {
+                try {
+                    int action = e.getActionMasked();
+                    if (action == MotionEvent.ACTION_DOWN) {
+                        rv.removeCallbacks(fire);
+                        pressed[0] = null;
+                        Section active = mSections.get(mActiveSectionId);
+                        View child = rv.findChildViewUnder(e.getX(), e.getY());
+                        int pos = child != null ? rv.getChildAdapterPosition(child) : RecyclerView.NO_POSITION;
+                        List<Video> list = mAdapter.getCurrentList();
+                        if (active != null && active.shorts && pos >= 0 && pos < list.size()) {
+                            pressed[0] = list.get(pos);
+                            down[0] = e.getX();
+                            down[1] = e.getY();
+                            rv.postDelayed(fire, 40);
+                        }
+                    } else if (action == MotionEvent.ACTION_MOVE) {
+                        if (Math.abs(e.getX() - down[0]) > slop || Math.abs(e.getY() - down[1]) > slop) rv.removeCallbacks(fire);
+                    } else if (action == MotionEvent.ACTION_CANCEL) {
+                        rv.removeCallbacks(fire);
+                    }
+                } catch (Throwable ignored) {
+                }
+                return false; // only watches: the tiles' own taps and scrolling are unchanged
+            }
+        });
+    }
+
     /** MAXTUBE(sort chips): shown on the Videos and Shorts tabs; the cards move down by the chips' height. */
     private void updateSortChips(@Nullable Section active) {
+        prefetchFirstShort(active); // MAXTUBE(shorts speed)
         if (mSortChips == null) return;
         paintSortChips();
         boolean show = active != null && !mSearchOpen && (active.shorts || rankOf(active) == RANK_VIDEOS)
@@ -466,7 +530,7 @@ def apply(root, rd, wr, warn):
          "                    && rankOf(mSections.get(id)) == RANK_SHELF)) {\n                showActiveSection(false);"),
         ("clear", "            mSections.clear();\n", "            mSections.clear();\n            mSortChip = 0; // MAXTUBE(sort chips)\n            mSortChipShorts = 0;\n"),
         ("setup", "        setupChannelSearch();\n\n        mPresenter = ChannelPresenter.instance(this);",
-         "        setupChannelSearch();\n        setupSortChips(); // MAXTUBE\n"
+         "        setupChannelSearch();\n        setupSortChips(); // MAXTUBE\n        setupShortsPrefetch(); // MAXTUBE\n"
          "        findViewById(R.id.mobile_channel_posts).setVisibility(View.GONE);\n"
          "        findViewById(R.id.maxtube_channel_community).setOnClickListener(v -> // MAXTUBE: Community pill\n"
          "                MobileChannelPostsActivity.open(this, sortChannelId(), mTitleView.getText().toString()));\n"
