@@ -5,7 +5,7 @@ MeeTube's work, unchanged. All credit goes to MeeTube's developer and contributo
 
 ## How it updates
 
-`.github/workflows/build.yml` runs every 2 hours. When MeeTube publishes a new release it:
+`.github/workflows/build.yml` runs every 10 minutes. When MeeTube publishes a new release it:
 
 1. downloads that release's source,
 2. runs `maxtube_patch.py` (name MeeTube → MaxTube, its music side MeeTune → MaxMusic, package `com.maxtube.app`, MaxTube's own update file),
