@@ -1,4 +1,4 @@
-# MaxTube auto build: every 10 minutes look for a new MeeTube release; when there is one, build
+# MaxTube auto build: every 10 minutes (minute 7, 17, … — off the busy :00) look for a new MeeTube release; when there is one, build
 # MaxTube from it (maxtube_patch.py: name only), sign it with MaxTube's own key and publish a
 # release with the APKs + maxtube.json. Installed MaxTube apps read that file and offer the update.
 # Secret: MAXTUBE_SIGNING (base64 of a .tar.gz with maxtube.jks + keystore.properties). The key must
@@ -7,7 +7,7 @@ name: MaxTube auto build
 
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "7,17,27,37,47,57 * * * *"
   workflow_dispatch:
     inputs:
       tag:
