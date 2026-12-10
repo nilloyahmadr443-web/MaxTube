@@ -4,6 +4,10 @@
 // HMAC session cookie (SESSION_KEY secret). Nothing personal is stored: a random install id,
 // app version, Android version, phone model, language and the country Cloudflare sees.
 import { PAGE, SCRIPT } from "./page.js";
+import { ICON_PNG } from "./icons.js";
+
+export const ICONS = ["Default", "Classic", "Fantasy", "GlassHeart", "Ruby", "Play", "PlayDark", "Blaze",
+  "RedCrt", "Chrome", "PixelPlay", "StarryNight", "ViceCity"];
 
 const DAY = 86400000;
 const BD = 6 * 3600000;
@@ -17,6 +21,8 @@ export const DEFAULT_CONFIG = {
     liquid: { v: true, rev: 0 },
     splash: { v: 1, rev: 0 },
     buffer: { v: "highest", rev: 0 },
+    icon: { v: "Default", rev: 0 },
+    icon_bg: { v: "", rev: 0 },
   },
   notice: null,
   profile: null,
@@ -29,6 +35,9 @@ const SETTING_RULES = {
   liquid: (v) => typeof v === "boolean",
   splash: (v) => Number.isInteger(v) && v >= 0 && v <= 5,
   buffer: (v) => ["low", "medium", "high", "highest"].includes(v),
+  // MeeTube's built-in launcher icons (AppIcon.ICONS) and their plates ("" = black).
+  icon: (v) => ICONS.includes(v),
+  icon_bg: (v) => ["", "White", "Red", "Glass"].includes(v),
 };
 
 let ready = false;
@@ -313,6 +322,11 @@ export default {
       if (path === "/api/me") return json({ admin: await isAdmin(req, env) });
       if (path.startsWith("/api/admin/")) return await admin(req, env, path);
       if (path === "/app.js") return new Response(SCRIPT, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "no-cache", ...SEC } });
+      const ic = path.match(/^\/icon\/([A-Za-z]+)\.png$/);
+      if (ic && ICON_PNG[ic[1]]) {
+        const bin = Uint8Array.from(atob(ICON_PNG[ic[1]]), (ch) => ch.charCodeAt(0));
+        return new Response(bin, { headers: { "content-type": "image/png", "cache-control": "public, max-age=86400", ...SEC } });
+      }
       if (path === "/robots.txt") return new Response("User-agent: *\nDisallow: /\n", { headers: { "content-type": "text/plain" } });
       if (path === "/" || path === "/admin") {
         return new Response(PAGE, {

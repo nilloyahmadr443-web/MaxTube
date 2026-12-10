@@ -48,6 +48,10 @@ td.n{text-align:right;font-weight:600;white-space:nowrap}
 .set h3{margin:0 0 4px;font-size:15px}
 .opts{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
 .opt{border:1px solid var(--line);border-radius:12px;padding:8px 12px;cursor:pointer;background:transparent}
+.opt.ic{width:96px;padding:8px 4px;font-size:12px;text-align:center;line-height:1.3}
+.opt.ic img{border-radius:14px;display:inline-block;margin-bottom:4px}
+.sw{display:inline-block;width:14px;height:14px;border-radius:4px;margin-right:6px;vertical-align:-2px;border:1px solid var(--line)}
+.sw-Black{background:#000}.sw-White{background:#fff}.sw-Red{background:#e11d2a}.sw-Glass{background:linear-gradient(135deg,#cfe3ff,#8fb0d8)}
 .opt.on{border-color:var(--brand);background:var(--soft);color:var(--brand);font-weight:600}
 .btn{border:0;border-radius:12px;padding:10px 14px;cursor:pointer;background:var(--brand);color:#fff;font-weight:600}
 .btn.ghost{background:transparent;border:1px solid var(--line);color:var(--ink)}
@@ -150,6 +154,8 @@ function renderDash(){var s=S;if(!s)return;
 var SETS=[
  {k:"theme",t:"থিম: Light / Dark",d:"অ্যাপ সাদা (Light) না কালো (Dark) হবে। \"ফোনের মতো\" = ফোনে যেটা চালু, সেটা।",o:[["system","ফোনের মতো"],["light","Light (সাদা)"],["dark","Dark (কালো)"]]},
  {k:"accent",t:"রং-থিম",d:"বাটন, আইকন আর হাইলাইটের রং।",o:[[0,"Ember (লাল)"],[1,"Sakura (গোলাপি)"],[2,"Sunset (কমলা)"],[3,"Honey (হলুদ)"],[4,"Jade (সবুজ)"],[5,"Ocean (নীল)"],[6,"Amethyst (বেগুনি)"],[7,"Pearl (সাদা)"]]},
+ {k:"icon",img:1,t:"অ্যাপের আইকন",d:"ফোনের হোম স্ক্রিনের আইকন আর অ্যাপের ভেতরে MaxTube নামের পাশের লোগো। ফোনে বদলাবে অ্যাপ থেকে বের হওয়ার পর।",o:[["Default","Classic (Default)"],["Classic","Black Heart"],["Fantasy","Fantasy"],["GlassHeart","Glass Heart"],["Ruby","OG Glass"],["Play","OG Play"],["PlayDark","OG Neon"],["Blaze","Fiery Blaze"],["RedCrt","Red CRT"],["Chrome","Chrome Play"],["PixelPlay","Pixel Play"],["StarryNight","Starry Night"],["ViceCity","GTA VI"]]},
+ {k:"icon_bg",sw:1,t:"আইকনের পেছনের রং",d:"শুধু প্রথম ৮টি আইকনের (Classic থেকে Fiery Blaze) জন্য। বাকি ৫টি পুরো ছবি, ওগুলোর পেছনের রং বদলায় না।",o:[["","কালো"],["White","সাদা"],["Red","লাল"],["Glass","কাচ"]]},
  {k:"liquid",t:"Liquid glass ইফেক্ট",d:"কাচের মতো ঝকঝকে ইফেক্ট। বন্ধ করলে সাধারণ ঝাপসা কাচ।",o:[[true,"চালু"],[false,"বন্ধ"]]},
  {k:"splash",t:"খোলার অ্যানিমেশন",d:"অ্যাপ খোলার সময় যে অ্যানিমেশন দেখায়।",o:[[1,"Glass tile"],[2,"Glass shadow"],[3,"Trace"],[4,"Pill"],[5,"Ripple"],[0,"বন্ধ"]]},
  {k:"buffer",t:"ভিডিও বাফার",d:"ভিডিও আগে থেকে কতটা নামিয়ে রাখবে। বেশি হলে নেট ধীর হলেও কম থামে।",o:[["low","কম"],["medium","মাঝারি"],["high","বেশি (৭৫ সেকেন্ড)"],["highest","সবচেয়ে বেশি (২ মিনিট)"]]}];
@@ -180,7 +186,8 @@ function bindProfile(){
 function renderSettings(){if(!C)return;var h='<div class="card"><h2>ডিফল্ট থিম ও সেটিংস</h2><p class="mut">প্রতিটি সেটিং বেছে নিয়ে দুইভাবে সংরক্ষণ করা যায়:<br>• <b>নতুন ইনস্টলের জন্য</b> — যাঁরা এখন থেকে নতুন করে অ্যাপ ইনস্টল করবেন, তাঁরা শুরুতে এটাই পাবেন।<br>• <b>সবার ফোনে প্রয়োগ</b> — যাঁদের অ্যাপ আছে, তাঁদের ফোনেও পরের বার অ্যাপ খোলার সময় একবার এটা বসে যাবে। পরে তাঁরা চাইলে নিজে বদলাতে পারবেন।</p>';
   SETS.forEach(function(s){var cur=C.settings[s.k];var sel=(s.k in pick)?pick[s.k]:cur.v;
    h+='<div class="set"><h3>'+s.t+'</h3><div class="mut">'+s.d+' এখন: <span class="chip">'+esc(label(s,cur.v))+'</span>'+(cur.rev?' · সবার ফোনে প্রয়োগ হয়েছে '+bn(cur.rev)+' বার':'')+'</div><div class="opts">'+
-   s.o.map(function(o){return '<button class="opt'+(o[0]===sel?' on':'')+'" data-k="'+s.k+'" data-v=\''+esc(JSON.stringify(o[0]))+'\'>'+esc(o[1])+'</button>'}).join("")+
+   s.o.map(function(o){return '<button class="opt'+(s.img?' ic':'')+(o[0]===sel?' on':'')+'" data-k="'+s.k+'" data-v=\''+esc(JSON.stringify(o[0]))+'\'>'+
+     (s.img?'<img src="/icon/'+o[0]+'.png" alt="" width="56" height="56"><br>':'')+(s.sw?'<i class="sw sw-'+(o[0]||"Black")+'"></i>':'')+esc(o[1])+'</button>'}).join("")+
    '</div><div class="row"><button class="btn ghost" data-save="'+s.k+'">নতুন ইনস্টলের জন্য সংরক্ষণ</button><button class="btn" data-push="'+s.k+'">সবার ফোনে প্রয়োগ</button></div></div>'});
   h+='<div class="set"><h3>কত পর পর হিসাব পাঠাবে</h3><div class="mut">অ্যাপ খোলা থাকলে কত মিনিট পর পর প্যানেলে জানাবে (৫–১২০ মিনিট)। কম রাখলে "এখন ব্যবহার করছেন" বেশি সঠিক হয়।</div><div class="row" style="margin-top:10px"><input id="pingm" type="number" min="5" max="120" style="max-width:120px" value="'+C.ping_minutes+'"><button class="btn ghost" id="pingsave">সংরক্ষণ</button></div></div></div>';
   h+=profileCard();

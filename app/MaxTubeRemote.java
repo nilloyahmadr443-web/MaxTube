@@ -283,6 +283,26 @@ public final class MaxTubeRemote {
                 pd.getMethod("persistNow").invoke(data);
                 return true;
             }
+            case "icon": {
+                // MeeTube's own icon switch (Settings > Customization > App icon). With the app context it
+                // only remembers the pick; MeeTube applies it once the app leaves the screen.
+                String icon = String.valueOf(v);
+                Class<?> ai = Class.forName("com.newtube.mobile.ui.common.AppIcon");
+                if (!Boolean.TRUE.equals(ai.getMethod("exists", String.class).invoke(null, icon))) {
+                    return false;
+                }
+                ai.getMethod("set", Context.class, String.class).invoke(null, sApp, icon);
+                return true;
+            }
+            case "icon_bg": {
+                String bg = String.valueOf(v);
+                if (!java.util.Arrays.asList("", "White", "Red", "Glass").contains(bg)) {
+                    return false;
+                }
+                Class<?> ai = Class.forName("com.newtube.mobile.ui.common.AppIcon");
+                ai.getMethod("setBackground", Context.class, String.class).invoke(null, sApp, bg);
+                return true;
+            }
             default:
                 return false;
         }
