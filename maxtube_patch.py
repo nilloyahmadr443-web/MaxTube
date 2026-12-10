@@ -310,8 +310,8 @@ def patch_auto_install(root):
     ]
     w_edits = [
         ("ExistingPeriodicWorkPolicy.KEEP,\n                new PeriodicWorkRequest.Builder(UpdateNotifyWorker.class, 12, TimeUnit.HOURS)",
-         "ExistingPeriodicWorkPolicy.UPDATE, // MAXTUBE: hourly, so updates arrive by themselves\n"
-         "                new PeriodicWorkRequest.Builder(UpdateNotifyWorker.class, 1, TimeUnit.HOURS)"),
+         "ExistingPeriodicWorkPolicy.UPDATE, // MAXTUBE: every 15 min (Android minimum), so updates arrive by themselves\n"
+         "                new PeriodicWorkRequest.Builder(UpdateNotifyWorker.class, 15, TimeUnit.MINUTES)"),
         ("        await(answered, CHECK_TIMEOUT_S);\n",
          "        await(answered, CHECK_TIMEOUT_S);\n"
          "        // MAXTUBE(auto install): with the app in the background, download the update and install it\n"

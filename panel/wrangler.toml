@@ -7,3 +7,6 @@ workers_dev = true
 binding = "DB"
 database_name = "maxtube-db"
 database_id = "9f01a059-0015-47b8-b6ba-fc71d9333ad3"
+
+[triggers]
+crons = ["* * * * *"]

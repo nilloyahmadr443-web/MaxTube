@@ -10,6 +10,12 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.content.ComponentName;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
@@ -37,14 +43,22 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 import java.util.TimeZone;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * MAXTUBE(access codes, owner 2026-12-10): MaxTube runs only for a Google account with time left.
  * A code bought on maxottify.com is entered once on the code screen ({@link Gate}); the panel adds its
  * days to the account signed in to MaxTube, so every phone and TV signed in with that account works
  * until the date, with no code or Buy screen in between. When the time is over the code screen comes
- * back. The owner turns this on/off and sets the Buy Now link in the admin panel; while it is off,
- * or before the panel ever answered, the app runs as before.
+ * back at once, also in the middle of a video (a 15-second check while the app is open; playback that
+ * continues in the background is stopped). The owner turns this on/off and sets the Buy Now link in the
+ * admin panel. Fail closed (owner 2026-12-10, "no way around it"):
+ *  - until the panel has answered once, MaxTube counts as locked;
+ *  - the end date is kept twice: on the phone's clock and on the time since the phone started
+ *    (SystemClock.elapsedRealtime, which a user cannot change), so turning the clock back does not help;
+ *  - a clock that went backwards locks the app until the panel confirms the time left again;
+ *  - "lock off" learned from the panel is believed for 3 days at most without a new answer.
  */
 public final class MaxTubeLicense {
     private static final String BASE = "@@MAXTUBE_PANEL@@";
@@ -53,6 +67,12 @@ public final class MaxTubeLicense {
     static final boolean TV = "@@TV@@".equals("true");
     private static final String PREFS = "maxtube_license";
     private static final long REFRESH_MS = 15 * 60_000L;
+    private static final long TICK_MS = 15_000L;
+    private static final long OFF_TRUST_MS = 3L * 24 * 60 * 60_000L;
+    private static final long CLOCK_SLACK_MS = 10 * 60_000L;
+    private static final Pattern EMAIL = Pattern.compile("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}");
+    private static long sLastRefreshEl = -1;
+    private static boolean sWasAllowed;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static Application sApp;
     private static Activity sTop;
@@ -81,6 +101,7 @@ public final class MaxTubeLicense {
                 @Override public void onActivitySaveInstanceState(Activity a, Bundle b) { }
                 @Override public void onActivityDestroyed(Activity a) { }
             });
+            MAIN.postDelayed(MaxTubeLicense::tick, TICK_MS);
         } catch (Throwable ignored) {
         }
     }
@@ -95,20 +116,116 @@ public final class MaxTubeLicense {
             com.liskovsoft.mediaserviceinterfaces.oauth.Account a =
                     com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager.instance().getSelectedAccount();
             String e = a != null ? a.getEmail() : null;
-            e = e != null ? e.trim().toLowerCase(Locale.ROOT) : "";
+            e = e != null ? e.trim() : "";
+            Matcher m = EMAIL.matcher(e); // YouTube's account line; take the Gmail address in it when there is one
+            if (m.find()) e = m.group();
+            e = e.toLowerCase(Locale.ROOT);
             return e.length() >= 3 ? e : null;
         } catch (Throwable t) {
             return null;
         }
     }
 
+    static int bootCount(Context c) {
+        try {
+            return Settings.Global.getInt(c.getContentResolver(), Settings.Global.BOOT_COUNT, -1);
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
+    /** Stores what the panel said: {@code untilServer}/{@code nowServer} on the panel's clock (0 = no time left). */
+    static void store(Context c, boolean on, String buy, String acc, long untilServer, long nowServer) {
+        long now = System.currentTimeMillis();
+        long el = SystemClock.elapsedRealtime();
+        long left = untilServer > 0 ? untilServer - nowServer : 0;
+        SharedPreferences.Editor e = prefs(c).edit()
+                .putBoolean("on", on)
+                .putString("acct", acc)
+                .putLong("until", untilServer > 0 ? now + left : 0)
+                .putLong("el", el + Math.max(left, 0))
+                .putLong("elat", el)
+                .putInt("boot", bootCount(c))
+                .putLong("maxw", now)
+                .putLong("at", now);
+        if (buy != null) e.putString("buy", buy);
+        e.apply();
+        sLastRefreshEl = el;
+    }
+
     static boolean allowed(Context c) {
         SharedPreferences p = prefs(c);
-        if (!p.getBoolean("on", false)) {
-            return true;
+        long now = System.currentTimeMillis();
+        long maxw = p.getLong("maxw", 0);
+        if (now > maxw + 60_000L) {
+            p.edit().putLong("maxw", now).apply();
+        }
+        if (now < maxw - CLOCK_SLACK_MS) {
+            return false; // the clock went backwards: wait for the panel to confirm
+        }
+        if (!p.contains("on")) {
+            return false; // the panel never answered yet
+        }
+        if (!p.getBoolean("on", true)) {
+            return Math.abs(now - p.getLong("at", 0)) < OFF_TRUST_MS;
         }
         String acc = account();
-        return acc != null && acc.equals(p.getString("acct", null)) && p.getLong("until", 0) > System.currentTimeMillis();
+        if (acc == null || !acc.equals(p.getString("acct", null)) || p.getLong("until", 0) <= now) {
+            return false;
+        }
+        long el = SystemClock.elapsedRealtime();
+        int boot = bootCount(c);
+        boolean sameBoot = boot >= 0 ? boot == p.getInt("boot", -2) : el >= p.getLong("elat", Long.MAX_VALUE);
+        return !sameBoot || el < p.getLong("el", 0);
+    }
+
+    /** Every 15 s: the code screen comes up the moment the time is over, also during a video. */
+    private static void tick() {
+        try {
+            Application app = sApp;
+            if (app != null) {
+                boolean ok = allowed(app);
+                Activity top = sTop;
+                if (top != null && !free(top)) {
+                    if (ok) {
+                        sWasAllowed = true;
+                    } else {
+                        openGate(top);
+                    }
+                } else if (!ok && sWasAllowed && top == null) {
+                    sWasAllowed = false;
+                    stopPlayback(app); // the time ran out while playing in the background
+                }
+                long el = SystemClock.elapsedRealtime();
+                if (top != null && !(top instanceof Gate) && (sLastRefreshEl < 0 || el - sLastRefreshEl > REFRESH_MS)) {
+                    sLastRefreshEl = el;
+                    refresh(app, null);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        MAIN.postDelayed(MaxTubeLicense::tick, TICK_MS);
+    }
+
+    /** Stops MaxTube's own playback / cast / download services (never sign-in or updates). */
+    static void stopPlayback(Context c) {
+        try {
+            PackageInfo pi = c.getPackageManager().getPackageInfo(c.getPackageName(), PackageManager.GET_SERVICES);
+            if (pi.services == null) return;
+            for (ServiceInfo s : pi.services) {
+                String n = s.name;
+                String l = n.toLowerCase(Locale.ROOT);
+                if (n.startsWith("androidx.") || n.startsWith("com.google.") || n.startsWith("com.maxtube.")
+                        || l.contains("signin") || l.contains("update") || l.contains("keepalive")) {
+                    continue;
+                }
+                try {
+                    c.stopService(new Intent().setComponent(new ComponentName(c.getPackageName(), n)));
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private static boolean free(Activity a) {
@@ -129,11 +246,15 @@ public final class MaxTubeLicense {
             }
             if (!allowed(a)) {
                 openGate(a);
+            } else {
+                sWasAllowed = true;
             }
             SharedPreferences p = prefs(a);
             String acc = account();
             boolean changed = acc != null && !acc.equals(p.getString("acct", null));
-            if (changed || System.currentTimeMillis() - p.getLong("at", 0) > REFRESH_MS) {
+            long el = SystemClock.elapsedRealtime();
+            if (changed || sLastRefreshEl < 0 || el - sLastRefreshEl > REFRESH_MS
+                    || Math.abs(System.currentTimeMillis() - p.getLong("at", 0)) > REFRESH_MS) {
                 refresh(a.getApplicationContext(), () -> {
                     Activity top = sTop;
                     if (top != null && !free(top) && !allowed(top)) openGate(top);
@@ -148,12 +269,15 @@ public final class MaxTubeLicense {
             return;
         }
         Gate.sShowing = true;
+        sWasAllowed = false;
         try {
-            a.startActivity(new Intent(a, Gate.class));
+            // A fresh task: the player and every other MaxTube screen close, nothing keeps playing behind the code screen
+            a.startActivity(new Intent(a, Gate.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
             a.overridePendingTransition(0, 0);
         } catch (Throwable t) {
             Gate.sShowing = false;
         }
+        stopPlayback(a.getApplicationContext());
     }
 
     /** Asks the panel how long the signed-in account may use MaxTube; {@code done} runs on the main thread. */
@@ -167,15 +291,9 @@ public final class MaxTubeLicense {
             try {
                 JSONObject body = new JSONObject().put("account", acc != null ? acc : "");
                 JSONObject r = post("/api/app/license", body);
-                if (r != null && r.has("on")) {
-                    long skew = System.currentTimeMillis() - r.optLong("now", System.currentTimeMillis());
-                    prefs(c).edit()
-                            .putBoolean("on", r.optBoolean("on", false))
-                            .putString("buy", r.optString("buy_url", ""))
-                            .putString("acct", acc)
-                            .putLong("until", r.optLong("until", 0) > 0 ? r.optLong("until", 0) + skew : 0)
-                            .putLong("at", System.currentTimeMillis())
-                            .apply();
+                if (r != null && r.has("on") && r.has("now")) {
+                    store(c, r.optBoolean("on", true), r.optString("buy_url", ""), acc,
+                            r.optLong("until", 0), r.optLong("now"));
                 }
             } catch (Throwable ignored) {
             } finally {
@@ -253,7 +371,7 @@ public final class MaxTubeLicense {
             refresh(getApplicationContext(), () -> {
                 if (isFinishing()) return;
                 if (allowed(this)) {
-                    finish();
+                    openApp();
                 } else {
                     build();
                 }
@@ -323,7 +441,10 @@ public final class MaxTubeLicense {
                 button("Google দিয়ে সাইন ইন করুন", 0xFFFF2D3C, Color.WHITE, v -> openSignIn()).requestFocus();
             } else {
                 text("সাইন ইন: " + acc, 14, 0xFF9E9E9E, false);
-                if (acc.equals(p.getString("acct", null)) && until > 0 && until <= System.currentTimeMillis()) {
+                if (!p.contains("on") || (acc.equals(p.getString("acct", null)) && until > System.currentTimeMillis())) {
+                    // never checked yet, or time is left but the phone's clock / restart needs a fresh check
+                    text("আপনার মেয়াদ যাচাই করা হচ্ছে… অনুগ্রহ করে ইন্টারনেট সংযোগ চালু রাখুন। মেয়াদ থাকলে MaxTube নিজে থেকেই খুলে যাবে।", 15, 0xFFBDBDBD, false);
+                } else if (acc.equals(p.getString("acct", null)) && until > 0 && until <= System.currentTimeMillis()) {
                     text("আপনার মেয়াদ " + date(until) + " তারিখে শেষ হয়েছে। অনুগ্রহ করে নতুন কোড কিনে চালু করুন।", 15, 0xFFFFB4AB, false);
                 } else {
                     text("অনুগ্রহ করে আপনার কোডটি লিখুন। কোড না থাকলে নিচের Buy Now থেকে bKash বা Nagad-এ কিনে নিতে পারেন।", 15, 0xFFBDBDBD, false);
@@ -360,6 +481,20 @@ public final class MaxTubeLicense {
                 if (!TV) mCode.requestFocus();
                 else mGo.requestFocus();
             }
+        }
+
+        /** Back to MaxTube's main screen (the code screen replaced the whole task). */
+        private void openApp() {
+            try {
+                if (isTaskRoot()) {
+                    Intent i = getPackageManager().getLaunchIntentForPackage(getPackageName());
+                    if (i == null) i = getPackageManager().getLeanbackLaunchIntentForPackage(getPackageName());
+                    if (i != null) startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                }
+            } catch (Throwable ignored) {
+            }
+            finish();
+            overridePendingTransition(0, 0);
         }
 
         private void openSignIn() {
@@ -404,13 +539,10 @@ public final class MaxTubeLicense {
                 boolean ok = false;
                 try {
                     JSONObject r = post("/api/app/redeem", new JSONObject().put("account", acc).put("code", code));
-                    if (r != null && r.optBoolean("ok")) {
-                        long skew = System.currentTimeMillis() - r.optLong("now", System.currentTimeMillis());
-                        long until = r.optLong("until") + skew;
-                        prefs(app).edit().putBoolean("on", true).putString("acct", acc).putLong("until", until)
-                                .putLong("at", System.currentTimeMillis()).apply();
+                    if (r != null && r.optBoolean("ok") && r.has("now")) {
+                        store(app, true, null, acc, r.optLong("until"), r.optLong("now"));
                         ok = true;
-                        msg = "ধন্যবাদ! MaxTube চালু হয়েছে — " + date(until) + " পর্যন্ত।";
+                        msg = "ধন্যবাদ! MaxTube চালু হয়েছে — " + date(prefs(app).getLong("until", 0)) + " পর্যন্ত।";
                     } else {
                         String e = r != null ? r.optString("error") : "";
                         if ("used".equals(e)) msg = "দুঃখিত, এই কোডটি আগেই ব্যবহার করা হয়েছে।";
@@ -428,7 +560,7 @@ public final class MaxTubeLicense {
                     if (isFinishing()) return;
                     if (done) {
                         Toast.makeText(app, text, Toast.LENGTH_LONG).show();
-                        finish();
+                        openApp();
                     } else {
                         mGo.setEnabled(true);
                         mStatus.setTextColor(0xFFFFB4AB);

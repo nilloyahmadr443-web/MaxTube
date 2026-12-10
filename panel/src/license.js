@@ -3,6 +3,8 @@
 // with that account works until the date. The app asks /api/app/license on start; /api/app/redeem
 // spends a code. The owner turns the lock on/off, sets the Buy Now link, makes codes and gives access.
 const DAY = 86400000;
+import { createCodes, MAX_BATCH } from "./shop.js";
+
 const ALPHA = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const json = (o, status = 200) =>
   new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
@@ -128,13 +130,9 @@ export async function adminLicense(req, env, path, b) {
   if (path === "/api/admin/license/codes" && req.method === "POST") {
     const days = b.days, count = b.count;
     if (!Number.isInteger(days) || days < 1 || days > 3650) return json({ error: "bad_days" }, 400);
-    if (!Number.isInteger(count) || count < 1 || count > 200) return json({ error: "bad_count" }, 400);
+    if (!Number.isInteger(count) || count < 1 || count > MAX_BATCH) return json({ error: "bad_count" }, 400);
     const note = String(b.note ?? "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 80);
-    const codes = new Set();
-    while (codes.size < count) codes.add(makeCode());
-    await env.DB.batch([...codes].map((c) =>
-      env.DB.prepare("INSERT OR IGNORE INTO lic_codes (code, days, note, created_at) VALUES (?, ?, ?, ?)").bind(c, days, note, now)));
-    return json({ codes: [...codes].map(showCode), days });
+    return json({ codes: await createCodes(env, days, count, note), days });
   }
   if (path === "/api/admin/license/code" && req.method === "DELETE") {
     const code = normCode(b.code);
