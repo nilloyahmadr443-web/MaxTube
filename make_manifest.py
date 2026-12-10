@@ -39,17 +39,17 @@ def main():
 
     dist = pathlib.Path(a.dist)
     base = f"https://github.com/{a.repo}/releases/download/{a.tag}"
-    package = {}
+    # One APK for every phone (owner 2026-12-10): MaxTube.apk, the universal build. Every ABI's entry
+    # points at it too, so the in-app updater finds it whichever list it reads.
+    apk = dist / "MaxTube.apk"
+    if not apk.is_file():
+        raise SystemExit(f"MaxTube.apk is missing from {dist}")
+    url = [f"{base}/MaxTube.apk"]
+    size = apk.stat().st_size
+    package = {"downloadUrlList": url, "downloadSize": size}
     for abi in ABIS:
-        apk = f"MaxTube_{a.name}_{abi}.apk"
-        if (dist / apk).is_file():
-            package[f"downloadUrlList_{abi}"] = [f"{base}/{apk}"]
-            package[f"downloadSize_{abi}"] = (dist / apk).stat().st_size
-    universal = f"MaxTube_{a.name}_universal.apk"
-    if not (dist / universal).is_file():
-        raise SystemExit(f"{universal} is missing from {dist}")
-    package["downloadUrlList"] = [f"{base}/{universal}"]
-    package["downloadSize"] = (dist / universal).stat().st_size
+        package[f"downloadUrlList_{abi}"] = url
+        package[f"downloadSize_{abi}"] = size
 
     manifest = {"package": package}
     for version, entry in upstream.items():

@@ -9,8 +9,10 @@ MeeTube's work, unchanged. All credit goes to MeeTube's developer and contributo
 
 1. downloads that release's source,
 2. runs `maxtube_patch.py` (name MeeTube → MaxTube, its music side MeeTune → MaxMusic, package `com.maxtube.app`, MaxTube's own update file),
-3. builds and signs the APKs with MaxTube's key, and
-4. publishes a release here with the APKs and `maxtube.json` (`make_manifest.py`).
+3. builds and signs the app with MaxTube's key, and
+4. publishes a release here with one `MaxTube.apk` (works on every phone) and `maxtube.json` (`make_manifest.py`).
+
+Download link that always gives the newest version: https://github.com/nilloyahmadr443-web/MaxTube/releases/latest/download/MaxTube.apk
 
 Installed MaxTube apps read `maxtube.json` from the latest release and offer the update
 (Settings → About → Check for updates).

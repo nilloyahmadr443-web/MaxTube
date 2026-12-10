@@ -100,7 +100,8 @@ jobs:
         run: |
           rm -rf src/keystore.properties "$RUNNER_TEMP/key"
           mkdir dist
-          cp src/mobile/build/outputs/renamed_apks/stmobileRelease/MaxTube_*.apk dist/
+          # one APK for every phone: the universal build, named MaxTube.apk
+          cp src/mobile/build/outputs/renamed_apks/stmobileRelease/MaxTube_*_universal.apk dist/MaxTube.apk
           ls -l dist
           apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
           for apk in dist/*.apk; do
@@ -126,15 +127,10 @@ jobs:
           curl -fsSL -o meetube.json "https://github.com/$UPSTREAM/releases/download/$TAG/meetube.json" || echo "::warning::no meetube.json upstream"
           python3 make_manifest.py --upstream meetube.json --dist dist --tag "$ours" --name "$NAME" --code "$CODE" \
             --repo "$GITHUB_REPOSITORY" --out dist/maxtube.json
-          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$ours/MaxTube_${NAME}"
           {
             echo "MaxTube $NAME (built from MeeTube $TAG, versionCode $CODE)"
             echo
-            echo "| Phone | APK |"
-            echo "| :-- | :-- |"
-            echo "| Most phones | [arm64-v8a](${url}_arm64-v8a.apk) |"
-            echo "| Older / 32-bit phones | [armeabi-v7a](${url}_armeabi-v7a.apk) |"
-            echo "| Not sure (works on all) | [universal](${url}_universal.apk) |"
+            echo "Download: [MaxTube.apk](https://github.com/$GITHUB_REPOSITORY/releases/latest/download/MaxTube.apk) (works on every phone)"
             echo
             echo "Source: MeeTube $TAG (https://github.com/$UPSTREAM/tree/$TAG, GPL-3.0) + maxtube_patch.py in this repository."
           } > notes.md
