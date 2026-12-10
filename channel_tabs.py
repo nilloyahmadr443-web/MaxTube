@@ -2,7 +2,7 @@
 
 Tabs in YouTube's order: Home (the channel's own shelves - "For You", "Popular videos", ... - together),
 Videos, Shorts, Live, Playlists, then the rest. The Videos tab gets YouTube's Latest / Popular / Oldest
-chips under the tabs (the old Sort pill is hidden). Posts stays at the top. All or nothing: if MeeTube's
+chips under the tabs (the old Sort pill is hidden); the Shorts tab gets the same chips (owner 2026-12-10). Posts stays at the top. All or nothing: if MeeTube's
 code moved, nothing is changed and the build only warns.
 """
 import re
@@ -14,6 +14,31 @@ HEADER = "mobile/src/stmobile/res/layout/mobile_channel_header.xml"
 PILL = "mobile/src/stmobile/res/drawable/maxtube_community_pill.xml"
 STRINGS = "mobile/src/stmobile/res/values/maxtube_channel.xml"
 STRINGS_BN = "mobile/src/stmobile/res/values-bn/maxtube_channel.xml"
+# MAXTUBE(shorts sort): YouTube's Latest / Popular / Oldest chips of the channel's Shorts tab (WEB)
+CORE_IFACE = "MediaServiceCore/mediaserviceinterfaces/src/main/java/com/liskovsoft/mediaserviceinterfaces/ContentService.java"
+CORE_SVC = "MediaServiceCore/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/YouTubeContentService.java"
+CORE_BROWSE = "MediaServiceCore/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/browse/v2/BrowseService2.kt"
+IFACE_OLD = "    Observable<List<MediaGroup>> getChannelSortingOptionsObserve(MediaItem item);\n"
+IFACE_NEW = IFACE_OLD + (
+    "    /** MAXTUBE(shorts sort): the channel's Shorts tab chips - Latest, Popular, Oldest. */\n"
+    "    default Observable<List<MediaGroup>> getChannelShortsSortingOptionsObserve(String channelId) {\n"
+    "        return Observable.empty();\n    }\n")
+SVC_OLD = "    @Override\n    public Observable<List<MediaGroup>> getChannelSortingOptionsObserve(MediaItem item) {\n"
+SVC_NEW = ("    @Override\n    public Observable<List<MediaGroup>> getChannelShortsSortingOptionsObserve(String channelId) {\n"
+           "        return RxHelper.fromCallable(() -> { // MAXTUBE(shorts sort)\n"
+           "            checkSigned();\n"
+           "            return getBrowseService2().getChannelShortsSortingOptions(channelId);\n"
+           "        });\n    }\n\n") + SVC_OLD
+BROWSE_OLD = "    open fun getChannel(channelId: String?, params: String?): Pair<List<MediaGroup?>?, String?>? {\n"
+BROWSE_NEW = (
+    "    /** MAXTUBE(shorts sort): Latest, Popular, Oldest of the channel's Shorts tab. */\n"
+    "    fun getChannelShortsSortingOptions(channelId: String?): List<MediaGroup?>? {\n"
+    "        if (channelId == null) {\n            return null\n        }\n\n"
+    "        val options = MediaGroupOptions.create(MediaGroup.TYPE_CHANNEL_UPLOADS)\n"
+    "        val shorts = mBrowseApi.getBrowseResult(BrowseApiHelper.getChannelShortsQuery(AppClient.WEB, channelId))\n\n"
+    "        return RetrofitHelper.get(shorts, false)?.let {\n"
+    "            it.getChips()?.mapNotNull { if (it != null) ChipMediaGroup(it, options) else null }\n"
+    "        }\n    }\n\n") + BROWSE_OLD
 
 FIELDS = '''    private static final int SORTED_GROUP_ID = 144;
     /** MAXTUBE(channel tabs): the Home tab - the channel's shelves together, like YouTube's Home. */
@@ -24,6 +49,8 @@ FIELDS = '''    private static final int SORTED_GROUP_ID = 144;
     @Nullable
     private android.view.ViewGroup mSortChips;
     private int mSortChip;
+    /** MAXTUBE(sort chips): the Shorts tab's own Latest / Popular / Oldest pick. */
+    private int mSortChipShorts;
     private boolean mChipsShown;
 '''
 
@@ -214,9 +241,11 @@ HELPERS = r'''    /** MAXTUBE(channel tabs): where a section goes - YouTube's ta
         int on = androidx.core.content.ContextCompat.getColor(this, R.color.mobile_color_on_surface);
         int bg = androidx.core.content.ContextCompat.getColor(this, R.color.mobile_color_background);
         float dp = getResources().getDisplayMetrics().density;
+        Section shown = mSections.get(mActiveSectionId);
+        int sel = shown != null && shown.shorts ? mSortChipShorts : mSortChip;
         for (int i = 0; i < mSortChips.getChildCount(); i++) {
             TextView chip = (TextView) mSortChips.getChildAt(i);
-            boolean picked = i == mSortChip;
+            boolean picked = i == sel;
             android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
             d.setCornerRadius(10 * dp);
             d.setColor(picked ? on : (on & 0x00FFFFFF) | 0x1F000000);
@@ -228,26 +257,38 @@ HELPERS = r'''    /** MAXTUBE(channel tabs): where a section goes - YouTube's ta
     }
 
     private void onSortChip(int idx) {
-        Section videos = null;
-        for (Section s : tabSections()) {
-            if (rankOf(s) == RANK_VIDEOS) {
-                videos = s;
-                break;
+        Section active = mSections.get(mActiveSectionId);
+        boolean shorts = active != null && active.shorts; // MAXTUBE: the Shorts tab sorts its own shorts
+        Section target = shorts ? active : null;
+        if (!shorts) {
+            for (Section s : tabSections()) {
+                if (rankOf(s) == RANK_VIDEOS) {
+                    target = s;
+                    break;
+                }
             }
         }
         String channelId = sortChannelId();
-        if (videos == null || mPresenter == null || channelId == null || idx == mSortChip) return;
-        mSortChip = idx;
+        if (target == null || mPresenter == null || channelId == null || idx == (shorts ? mSortChipShorts : mSortChip)) return;
+        if (shorts) {
+            mSortChipShorts = idx;
+        } else {
+            mSortChip = idx;
+        }
         paintSortChips();
-        mSortTargetId = videos.id;
-        mPresenter.sortChannelBy(channelId, idx);
+        mSortTargetId = target.id;
+        if (shorts) {
+            mPresenter.sortChannelShortsBy(channelId, idx);
+        } else {
+            mPresenter.sortChannelBy(channelId, idx);
+        }
     }
 
-    /** MAXTUBE(sort chips): shown on the Videos tab; the cards move down by the chips' height. */
+    /** MAXTUBE(sort chips): shown on the Videos and Shorts tabs; the cards move down by the chips' height. */
     private void updateSortChips(@Nullable Section active) {
         if (mSortChips == null) return;
         paintSortChips();
-        boolean show = active != null && !mSearchOpen && !active.shorts && rankOf(active) == RANK_VIDEOS
+        boolean show = active != null && !mSearchOpen && (active.shorts || rankOf(active) == RANK_VIDEOS)
                 && mTabsSpace.getVisibility() == View.VISIBLE;
         if (show == mChipsShown) return;
         mChipsShown = show;
@@ -270,6 +311,15 @@ HELPERS = r'''    /** MAXTUBE(channel tabs): where a section goes - YouTube's ta
 
 PRES = r'''    /** MAXTUBE(sort chips): Latest / Popular / Oldest straight from a chip - YouTube's sort options 0 / 1 / 2. */
     public void sortChannelBy(String channelId, int index) {
+        sortChannel(channelId, index, false);
+    }
+
+    /** MAXTUBE(sort chips): the channel's Shorts tab, Latest / Popular / Oldest. */
+    public void sortChannelShortsBy(String channelId, int index) {
+        sortChannel(channelId, index, true);
+    }
+
+    private void sortChannel(String channelId, int index, boolean shorts) {
         if (channelId == null || index < 0) {
             return;
         }
@@ -277,7 +327,8 @@ PRES = r'''    /** MAXTUBE(sort chips): Latest / Popular / Oldest straight from 
         LoadingManager.showLoading(getContext(), true);
         boolean[] sorted = {false};
         String[] names = {"latest", "popular", "oldest"};
-        mSortAction = getContentService().getChannelSortingOptionsObserve(channelId)
+        mSortAction = (shorts ? getContentService().getChannelShortsSortingOptionsObserve(channelId)
+                : getContentService().getChannelSortingOptionsObserve(channelId))
                 .flatMap(items -> {
                     if (items == null || items.isEmpty()) {
                         return Observable.<MediaGroup>empty();
@@ -303,7 +354,9 @@ PRES = r'''    /** MAXTUBE(sort chips): Latest / Popular / Oldest straight from 
                     replace.setPosition(0);
                     replace.setAction(VideoGroup.ACTION_REPLACE);
                     getView().update(replace);
-                    mSortIdx = index;
+                    if (!shorts) {
+                        mSortIdx = index;
+                    }
                 }, this::onSortFailed, () -> {
                     if (!sorted[0]) {
                         onSortFailed(null);
@@ -368,6 +421,20 @@ def apply(root, rd, wr, warn):
         warn("channel tabs: MeeTube's channel files moved; channel page unchanged")
         return
     a, l, p, h = rd(act), rd(lay), rd(pres), rd(head)
+    ci, cs, cb = root / CORE_IFACE, root / CORE_SVC, root / CORE_BROWSE
+    if not (ci.is_file() and cs.is_file() and cb.is_file()):
+        warn("channel tabs: MediaServiceCore's channel files moved; channel page unchanged")
+        return
+    ti, ts, tb = rd(ci), rd(cs), rd(cb)
+    # each file keeps its own line endings (some of MediaServiceCore's are CRLF)
+    nl = lambda t, x: x.replace("\n", "\r\n") if "\r\n" in t else x
+    IO, IN, SO, SN, BO, BN = (nl(ti, IFACE_OLD), nl(ti, IFACE_NEW), nl(ts, SVC_OLD), nl(ts, SVC_NEW),
+                              nl(tb, BROWSE_OLD), nl(tb, BROWSE_NEW))
+    if (ti.count(IO) != 1 or ts.count(SO) != 1 or tb.count(BO) != 1
+            or "fun getChannelShortsQuery(" not in rd(cb.parent / "BrowseApiHelper.kt")
+            or "getChannelSortingOptionsWeb" not in tb or "ChipMediaGroup" not in tb):
+        warn("channel tabs: MediaServiceCore's sort code moved; channel page unchanged")
+        return
     bell = "        <!-- MEETUBE(issue #239): the new-uploads bell"
     if h.count(bell) != 1 or 'android:id="@+id/mobile_channel_subscribe"' not in h:
         warn("channel tabs: channel header moved; channel page unchanged")
@@ -397,7 +464,7 @@ def apply(root, rd, wr, warn):
         ("show active", "            if (id == mActiveSectionId) {\n                showActiveSection(false);",
          "            if (id == mActiveSectionId || (mActiveSectionId == HOME_ID && mSections.get(id) != null\n"
          "                    && rankOf(mSections.get(id)) == RANK_SHELF)) {\n                showActiveSection(false);"),
-        ("clear", "            mSections.clear();\n", "            mSections.clear();\n            mSortChip = 0; // MAXTUBE(sort chips)\n"),
+        ("clear", "            mSections.clear();\n", "            mSections.clear();\n            mSortChip = 0; // MAXTUBE(sort chips)\n            mSortChipShorts = 0;\n"),
         ("setup", "        setupChannelSearch();\n\n        mPresenter = ChannelPresenter.instance(this);",
          "        setupChannelSearch();\n        setupSortChips(); // MAXTUBE\n"
          "        findViewById(R.id.mobile_channel_posts).setVisibility(View.GONE);\n"
@@ -441,6 +508,9 @@ def apply(root, rd, wr, warn):
         f'{ind}        android:gravity="center_vertical"\n{ind}        android:orientation="horizontal"\n'
         f'{ind}        android:paddingStart="12dp"\n{ind}        android:visibility="gone" />\n{ind}</LinearLayout>'
     ) + l[m.end(1):]
+    wr(ci, ti.replace(IO, IN))
+    wr(cs, ts.replace(SO, SN))
+    wr(cb, tb.replace(BO, BN))
     wr(act, a)
     wr(pres, p)
     wr(lay, l)
@@ -456,4 +526,4 @@ def apply(root, rd, wr, warn):
                  f'    <string name="maxtube_sort_popular">{popular}</string>\n'
                  f'    <string name="maxtube_sort_oldest">{oldest}</string>\n'
                  f'    <string name="maxtube_channel_community">{community}</string>\n</resources>\n')
-    print("channel tabs: list look, Home / Videos / Shorts / Live / Playlists / ... / Posts tabs, Latest / Popular / Oldest chips, Community pill")
+    print("channel tabs: list look, Home / Videos / Shorts / Live / Playlists / ... / Posts tabs, Latest / Popular / Oldest chips (Videos + Shorts), Community pill")
