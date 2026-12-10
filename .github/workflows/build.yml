@@ -1,7 +1,7 @@
 # MaxTube auto build: every 2 hours look for a new MeeTube release; when there is one, build
 # MaxTube from it (maxtube_patch.py: name only), sign it with MaxTube's own key and publish a
 # release with the APKs + maxtube.json. Installed MaxTube apps read that file and offer the update.
-# Secrets: MAXTUBE_JKS (the .jks, base64) and MAXTUBE_PROPS (keystore.properties). The key must
+# Secret: MAXTUBE_SIGNING (base64 of a .tar.gz with maxtube.jks + keystore.properties). The key must
 # never change, or phones refuse the update.
 name: MaxTube auto build
 
@@ -79,12 +79,13 @@ jobs:
       - name: Signing key
         if: steps.up.outputs.skip == '0'
         env:
-          MAXTUBE_JKS: ${{ secrets.MAXTUBE_JKS }}
-          MAXTUBE_PROPS: ${{ secrets.MAXTUBE_PROPS }}
+          MAXTUBE_SIGNING: ${{ secrets.MAXTUBE_SIGNING }}
         run: |
-          if [ -z "$MAXTUBE_JKS" ] || [ -z "$MAXTUBE_PROPS" ]; then echo "::error::signing secrets missing"; exit 1; fi
-          echo "$MAXTUBE_JKS" | base64 --decode > "$RUNNER_TEMP/maxtube.jks"
-          { echo "storeFile=$RUNNER_TEMP/maxtube.jks"; printf '%s\n' "$MAXTUBE_PROPS" | grep -v '^storeFile='; } > src/keystore.properties
+          # one secret = base64 of a tar with maxtube.jks + keystore.properties
+          if [ -z "$MAXTUBE_SIGNING" ]; then echo "::error::secret MAXTUBE_SIGNING is missing"; exit 1; fi
+          mkdir -p "$RUNNER_TEMP/key"
+          echo "$MAXTUBE_SIGNING" | tr -d ' \r\n' | base64 --decode | tar -xz -C "$RUNNER_TEMP/key"
+          { echo "storeFile=$RUNNER_TEMP/key/maxtube.jks"; grep -v '^storeFile=' "$RUNNER_TEMP/key/keystore.properties"; } > src/keystore.properties
 
       - name: Build
         if: steps.up.outputs.skip == '0'
@@ -96,7 +97,7 @@ jobs:
       - name: Check the APKs
         if: steps.up.outputs.skip == '0'
         run: |
-          rm -f src/keystore.properties "$RUNNER_TEMP/maxtube.jks"
+          rm -rf src/keystore.properties "$RUNNER_TEMP/key"
           mkdir dist
           cp src/mobile/build/outputs/renamed_apks/stmobileRelease/MaxTube_*.apk dist/
           ls -l dist
