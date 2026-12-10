@@ -10,6 +10,8 @@ import re
 ACT = "mobile/src/stmobile/java/com/newtube/mobile/ui/channel/MobileChannelActivity.java"
 LAYOUT = "mobile/src/stmobile/res/layout/activity_mobile_channel.xml"
 PRESENTER = "common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/ChannelPresenter.java"
+HEADER = "mobile/src/stmobile/res/layout/mobile_channel_header.xml"
+PILL = "mobile/src/stmobile/res/drawable/maxtube_community_pill.xml"
 STRINGS = "mobile/src/stmobile/res/values/maxtube_channel.xml"
 STRINGS_BN = "mobile/src/stmobile/res/values-bn/maxtube_channel.xml"
 
@@ -25,12 +27,117 @@ FIELDS = '''    private static final int SORTED_GROUP_ID = 144;
     private boolean mChipsShown;
 '''
 
+NEW_REBUILD = r'''    /** MAXTUBE(channel tabs): the channel page uses the list look (thumbnail left, title right) unless set to cards. */
+    private boolean channelList() {
+        int own = getSharedPreferences("meetube_ui", MODE_PRIVATE).getInt("video_list_channels", -1);
+        return own == -1 || own == 1;
+    }
+
+    private boolean isSectionTab(int position) {
+        TabLayout.Tab tab = mTabs.getTabAt(position);
+        return tab != null && tab.getTag() instanceof Integer;
+    }
+
+    /** MAXTUBE(channel tabs): a link tab (Live, Playlists, ... shortcut or Posts) opens its page; the tab shown stays. */
+    private void openLinkTab(Object tag) {
+        if (tag instanceof Video && mPresenter != null) {
+            mPresenter.onVideoItemClicked((Video) tag);
+        } else if ("posts".equals(tag)) {
+            MobileChannelPostsActivity.open(this, sortChannelId(), mTitleView.getText().toString());
+        }
+        mTabs.post(() -> {
+            mSuppressTabCallback = true;
+            for (int i = 0; i < mTabs.getTabCount(); i++) {
+                TabLayout.Tab t = mTabs.getTabAt(i);
+                if (t != null && t.getTag() instanceof Integer && (Integer) t.getTag() == mActiveSectionId) {
+                    t.select();
+                    break;
+                }
+            }
+            mSuppressTabCallback = false;
+        });
+    }
+
+    private void rebuildTabs() {
+        mSuppressTabCallback = true;
+        int wasActive = mActiveSectionId;
+        refreshHome(); // MAXTUBE(channel tabs)
+
+        // MAXTUBE(channel tabs): YouTube's order. A section is a tab (Integer tag); the channel's tab
+        // shortcuts (Live, Playlists, Shows, ...) and Posts are tabs that open their own page.
+        List<Object[]> entries = new ArrayList<>(); // {tag, title, rank}
+        java.util.Set<String> have = new java.util.HashSet<>();
+        List<Video> links = new ArrayList<>();
+        for (Section section : mSections.values()) {
+            int rank = rankOf(section);
+            if (rank == RANK_SHELF) continue;
+            if (ChannelTabShortcuts.isShortcutRow(section.videos)) {
+                links.addAll(section.videos);
+                if (section.id == mActiveSectionId) mActiveSectionId = -1;
+                continue;
+            }
+            String title = section.title != null && !section.title.isEmpty() ? section.title
+                    : getString(R.string.mobile_channel_tab_videos);
+            have.add(title.trim().toLowerCase(java.util.Locale.ROOT));
+            entries.add(new Object[]{section.id, title, rank});
+        }
+        if (mActiveSectionId == -1 && !entries.isEmpty()) mActiveSectionId = (Integer) entries.get(0)[0];
+        for (Video link : links) {
+            String title = link.title != null ? link.title.trim() : "";
+            String key = title.toLowerCase(java.util.Locale.ROOT);
+            if (title.isEmpty() || have.contains(key)) continue;
+            int rank = rankOfTitle(key);
+            if (rank == RANK_SHELF) rank = RANK_OTHER;
+            if (rank == RANK_VIDEOS || rank == RANK_SHORTS) continue; // already tabs here
+            have.add(key);
+            entries.add(new Object[]{link, title, rank});
+        }
+        if (!entries.isEmpty()) entries.add(new Object[]{"posts", getString(R.string.mobile_channel_posts), 8});
+        java.util.Collections.sort(entries, (a, b) -> Integer.compare((Integer) a[2], (Integer) b[2]));
+
+        int index = 0;
+        for (Object[] e : entries) {
+            TabLayout.Tab tab = index < mTabs.getTabCount() ? mTabs.getTabAt(index) : null;
+            if (tab == null) {
+                tab = mTabs.newTab();
+                mTabs.addTab(tab, false);
+            }
+            if (!e[0].equals(tab.getTag())) {
+                tab.setTag(e[0]);
+            }
+            String title = (String) e[1];
+            if (!title.contentEquals(tab.getText() != null ? tab.getText() : "")) {
+                tab.setText(title);
+            }
+            if (e[0] instanceof Integer && (Integer) e[0] == mActiveSectionId && !tab.isSelected()) {
+                tab.select();
+            }
+            index++;
+        }
+        while (mTabs.getTabCount() > entries.size()) {
+            mTabs.removeTabAt(mTabs.getTabCount() - 1);
+        }
+
+        mTabs.setVisibility(entries.size() > 1 ? View.VISIBLE : View.GONE);
+        mTabsSpace.setVisibility(mTabs.getVisibility());
+
+        mSuppressTabCallback = false;
+        if (wasActive != mActiveSectionId && mSections.get(mActiveSectionId) != null) {
+            mTabs.post(() -> showActiveSection(false));
+        }
+    }
+'''
+
 HELPERS = r'''    /** MAXTUBE(channel tabs): where a section goes - YouTube's tabs first, the shelves into Home. */
     private int rankOf(Section s) {
         if (s.id == HOME_ID) return RANK_HOME;
         if (s.shorts) return RANK_SHORTS;
         String t = s.title == null ? "" : s.title.trim().toLowerCase(java.util.Locale.ROOT);
         if (t.isEmpty()) return ChannelTabShortcuts.isShortcutRow(s.videos) ? RANK_OTHER : RANK_VIDEOS;
+        return rankOfTitle(t);
+    }
+
+    private int rankOfTitle(String t) {
         if (t.equals("videos") || t.equals("uploads") || t.equals("ভিডিও") || t.equals("ভিডিওগুলি")
                 || t.equals(getString(R.string.mobile_channel_tab_videos).toLowerCase(java.util.Locale.ROOT))) return RANK_VIDEOS;
         if (t.equals("shorts") || t.equals(getString(R.string.header_shorts).toLowerCase(java.util.Locale.ROOT))) return RANK_SHORTS;
@@ -159,7 +266,7 @@ HELPERS = r'''    /** MAXTUBE(channel tabs): where a section goes - YouTube's ta
         mPeek.setPadding(mPeek.getPaddingLeft(), base + extra, mPeek.getPaddingRight(), mPeek.getPaddingBottom());
     }
 
-    private void rebuildTabs() {'''
+''' + NEW_REBUILD
 
 PRES = r'''    /** MAXTUBE(sort chips): Latest / Popular / Oldest straight from a chip - YouTube's sort options 0 / 1 / 2. */
     public void sortChannelBy(String channelId, int index) {
@@ -206,24 +313,81 @@ PRES = r'''    /** MAXTUBE(sort chips): Latest / Popular / Oldest straight from 
 
     private void onSortFailed(Throwable error) {'''
 
+COMMUNITY = """        <!-- MAXTUBE: YouTube's Community pill beside Subscribe, opens the channel's posts -->
+        <TextView
+            android:id="@+id/maxtube_channel_community"
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:background="@drawable/maxtube_community_pill"
+            android:fontFamily="?attr/appFontMedium"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="@string/maxtube_channel_community"
+            android:textColor="@color/mobile_color_on_surface"
+            android:textSize="14sp" />
+
+"""
+
+PILL_XML = """<?xml version="1.0" encoding="utf-8"?>
+<!-- MAXTUBE: the Community pill - glass fill like the bell, lit on a press. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android" android:insetTop="4dp" android:insetBottom="4dp">
+    <layer-list>
+        <item>
+            <shape android:shape="rectangle">
+                <corners android:radius="100dp"/>
+                <solid android:color="@color/meetube_glass_fill"/>
+                <stroke android:width="0.5dp" android:color="@color/meetube_glass_stroke"/>
+            </shape>
+        </item>
+        <item>
+            <selector android:enterFadeDuration="90" android:exitFadeDuration="380">
+                <item android:state_pressed="true">
+                    <shape android:shape="rectangle">
+                        <corners android:radius="100dp"/>
+                        <gradient android:angle="270" android:startColor="@color/glass_press_top" android:endColor="@color/glass_press_bottom"/>
+                        <stroke android:width="0.5dp" android:color="@color/glass_press_rim"/>
+                    </shape>
+                </item>
+                <item android:drawable="@android:color/transparent"/>
+            </selector>
+        </item>
+    </layer-list>
+</inset>
+"""
+
+REBUILD_END = "        mSuppressTabCallback = false;\n    }\n"
+
 LAYOUT_OLD = re.compile(r'(\n([ \t]*)<com\.google\.android\.material\.tabs\.TabLayout\s+android:id="@\+id/mobile_channel_tabs".*?/>)', re.S)
 
 
 def apply(root, rd, wr, warn):
-    act, lay, pres = root / ACT, root / LAYOUT, root / PRESENTER
-    if not (act.is_file() and lay.is_file() and pres.is_file()):
+    act, lay, pres, head = root / ACT, root / LAYOUT, root / PRESENTER, root / HEADER
+    if not (act.is_file() and lay.is_file() and pres.is_file() and head.is_file()):
         warn("channel tabs: MeeTube's channel files moved; channel page unchanged")
         return
-    a, l, p = rd(act), rd(lay), rd(pres)
+    a, l, p, h = rd(act), rd(lay), rd(pres), rd(head)
+    bell = "        <!-- MEETUBE(issue #239): the new-uploads bell"
+    if h.count(bell) != 1 or 'android:id="@+id/mobile_channel_subscribe"' not in h:
+        warn("channel tabs: channel header moved; channel page unchanged")
+        return
+    h = h.replace(bell, COMMUNITY + bell)
+    REBUILD_OLD = None
     edits = [
         ("field", "    private static final int SORTED_GROUP_ID = 144;\n", FIELDS),
-        ("helpers", "    private void rebuildTabs() {", HELPERS),
-        ("rebuild loop", "        int index = 0;\n        for (Section section : mSections.values()) {",
-         "        refreshHome(); // MAXTUBE(channel tabs)\n        List<Section> shownTabs = tabSections();\n"
-         "        int index = 0;\n        for (Section section : shownTabs) {"),
-        ("rebuild count", "        while (mTabs.getTabCount() > mSections.size()) {", "        while (mTabs.getTabCount() > shownTabs.size()) {"),
-        ("rebuild visible", "mTabs.setVisibility(mSections.size() > 1 ? View.VISIBLE : View.GONE);",
-         "mTabs.setVisibility(shownTabs.size() > 1 ? View.VISIBLE : View.GONE);"),
+        ("helpers", REBUILD_OLD, HELPERS),
+        ("tab link", "                if (mSuppressTabCallback || !(tab.getTag() instanceof Integer)) {",
+         "                if (!mSuppressTabCallback && tab.getTag() != null && !(tab.getTag() instanceof Integer)) {\n"
+         "                    openLinkTab(tab.getTag()); // MAXTUBE(channel tabs): Live, Playlists, Posts ... open their page\n"
+         "                    return;\n                }\n"
+         "                if (mSuppressTabCallback || !(tab.getTag() instanceof Integer)) {"),
+        ("swipe commit", "boolean commit = dx != 0 && target >= 0 && target < mTabs.getTabCount()\n",
+         "boolean commit = dx != 0 && target >= 0 && target < mTabs.getTabCount() && isSectionTab(target)\n"),
+        ("swipe peek", "        if (dx == 0 || width == 0 || target < 0 || target >= mTabs.getTabCount()) {",
+         "        if (dx == 0 || width == 0 || target < 0 || target >= mTabs.getTabCount() || !isSectionTab(target)) {"),
+        ("posts pill", "        findViewById(R.id.mobile_channel_posts).setVisibility(bar);",
+         "        findViewById(R.id.mobile_channel_posts).setVisibility(View.GONE); // MAXTUBE: Posts is a tab + Community pill"),
         ("search target", "        for (Section tab : mSections.values()) {\n            if (!tab.shorts) {",
          "        for (Section tab : tabSections()) { // MAXTUBE: Videos, never Home\n            if (!tab.shorts && tab.id != HOME_ID) {"),
         ("sort pill", "        sort.setVisibility(active != null && !active.shorts && !mSearchOpen ? View.VISIBLE : View.GONE);",
@@ -235,8 +399,24 @@ def apply(root, rd, wr, warn):
          "                    && rankOf(mSections.get(id)) == RANK_SHELF)) {\n                showActiveSection(false);"),
         ("clear", "            mSections.clear();\n", "            mSections.clear();\n            mSortChip = 0; // MAXTUBE(sort chips)\n"),
         ("setup", "        setupChannelSearch();\n\n        mPresenter = ChannelPresenter.instance(this);",
-         "        setupChannelSearch();\n        setupSortChips(); // MAXTUBE\n\n        mPresenter = ChannelPresenter.instance(this);"),
+         "        setupChannelSearch();\n        setupSortChips(); // MAXTUBE\n"
+         "        findViewById(R.id.mobile_channel_posts).setVisibility(View.GONE);\n"
+         "        findViewById(R.id.maxtube_channel_community).setOnClickListener(v -> // MAXTUBE: Community pill\n"
+         "                MobileChannelPostsActivity.open(this, sortChannelId(), mTitleView.getText().toString()));\n"
+         "\n        mPresenter = ChannelPresenter.instance(this);"),
     ]
+    LIST_OLD = "com.newtube.mobile.ui.browse.HomeLayout.isVideoList(this, com.newtube.mobile.ui.browse.HomeLayout.PAGE_CHANNELS)"
+    if a.count(LIST_OLD) != 2:
+        warn("channel tabs: list layout call moved; channel page unchanged")
+        return
+    a = a.replace(LIST_OLD, "channelList()")
+    i = a.find("    private void rebuildTabs() {")
+    j = a.find(REBUILD_END, i)
+    if i < 0 or j < 0:
+        warn("channel tabs: rebuildTabs moved; channel page unchanged")
+        return
+    REBUILD_OLD = a[i:j + len(REBUILD_END)]
+    edits[1] = ("helpers", REBUILD_OLD, HELPERS)
     for name, old, new in edits:
         if a.count(old) != 1:
             warn(f"channel tabs: '{name}' not found once in MobileChannelActivity; channel page unchanged")
@@ -264,13 +444,16 @@ def apply(root, rd, wr, warn):
     wr(act, a)
     wr(pres, p)
     wr(lay, l)
-    for path, home, latest, popular, oldest in (
-            (root / STRINGS, "Home", "Latest", "Popular", "Oldest"),
-            (root / STRINGS_BN, "হোম", "সর্বশেষ", "জনপ্রিয়", "পুরনো")):
+    wr(head, h)
+    wr(root / PILL, PILL_XML)
+    for path, home, latest, popular, oldest, community in (
+            (root / STRINGS, "Home", "Latest", "Popular", "Oldest", "Community"),
+            (root / STRINGS_BN, "হোম", "সর্বশেষ", "জনপ্রিয়", "পুরনো", "কমিউনিটি")):
         path.parent.mkdir(parents=True, exist_ok=True)
         wr(path, '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
                  f'    <string name="maxtube_channel_home">{home}</string>\n'
                  f'    <string name="maxtube_sort_latest">{latest}</string>\n'
                  f'    <string name="maxtube_sort_popular">{popular}</string>\n'
-                 f'    <string name="maxtube_sort_oldest">{oldest}</string>\n</resources>\n')
-    print("channel tabs: Home / Videos / Shorts / Live / Playlists + Latest / Popular / Oldest chips")
+                 f'    <string name="maxtube_sort_oldest">{oldest}</string>\n'
+                 f'    <string name="maxtube_channel_community">{community}</string>\n</resources>\n')
+    print("channel tabs: list look, Home / Videos / Shorts / Live / Playlists / ... / Posts tabs, Latest / Popular / Oldest chips, Community pill")

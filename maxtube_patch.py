@@ -217,7 +217,73 @@ def patch_about(root):
             continue
         i = t.rfind("\n", 0, i) + 1
         t = t[:i] + t[j + len(end):]
+    # License: no big row any more (owner 2026-12-10, "ছোট করে লুকিয়ে দাও"), but a small grey line at the very
+    # bottom of About still names the GPL-3.0 and opens it - GPL-3.0 section 5(d) needs a visible notice.
+    lic_start, lic_end = "rows.add(icon(R.drawable.ic_about_gavel,", "about_license_url)))));\n"
+    tv = "        rows.add(SettingsRow.custom(context.getString(R.string.mobile_about_tv_title), SettingsPages::tvTeaser));\n"
+    anchor = "    /** MEETUBE(about): an About row's icon"
+    i = t.find(lic_start)
+    j = t.find(lic_end, i)
+    if i < 0 or j < 0 or t.count(tv) != 1 or t.count(anchor) != 1:
+        warn("About: License row not found; it stays as it is")
+    else:
+        i = t.rfind("\n", 0, i) + 1
+        t = t[:i] + t[j + len(lic_end):]
+        t = t.replace(tv, tv + "        rows.add(SettingsRow.custom(context.getString(R.string.about_license), SettingsPages::maxtubeLicenseNote));\n")
+        t = t.replace(anchor, LICENSE_NOTE + anchor)
     wr(path, t)
+
+
+LICENSE_NOTE = """    /** MAXTUBE: the licence as one small grey line at the bottom of About (GPL-3.0 section 5(d)). */
+    private static android.view.View maxtubeLicenseNote(@NonNull android.view.ViewGroup parent, @NonNull SettingsAdapter.Listener page) {
+        Context context = parent.getContext();
+        float dp = context.getResources().getDisplayMetrics().density;
+        android.widget.TextView note = new android.widget.TextView(context);
+        note.setText(context.getString(R.string.about_license) + " \u00b7 " + context.getString(R.string.about_license_name));
+        note.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 10);
+        note.setTextColor(androidx.core.content.ContextCompat.getColor(context, R.color.mobile_color_on_surface_secondary));
+        note.setAlpha(0.55f);
+        note.setGravity(android.view.Gravity.CENTER);
+        note.setPadding(0, Math.round(18 * dp), 0, Math.round(24 * dp));
+        note.setLayoutParams(new android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+        note.setOnClickListener(v -> Utils.openLinkExt(context, context.getString(R.string.about_license_url)));
+        return note;
+    }
+
+"""
+
+
+def patch_signin(root):
+    """Sign-in (owner 2026-12-10): Google's approval page opens in the phone's browser (Chrome Custom Tab),
+    which already knows the accounts signed in on the phone - pick one, Continue, Allow - instead of MeeTube's
+    in-app page that always asked for the email and password. The web sign-in (live chat, likes on posts)
+    is still offered by those features when they need it."""
+    path = root / "mobile/src/stmobile/java/com/newtube/mobile/ui/signin/MobileSignInActivity.java"
+    pairs = [("        mOpenButton.setOnClickListener(v -> openInApp());", "        mOpenButton.setOnClickListener(v -> openSignInUrl()); // MAXTUBE"),
+             ("        mReopenButton.setOnClickListener(v -> openInApp());", "        mReopenButton.setOnClickListener(v -> openSignInUrl()); // MAXTUBE"),
+             ("                openInApp();\n                overridePendingTransition(0, 0);",
+              "                openSignInUrl(); // MAXTUBE: the phone's own Google accounts\n                overridePendingTransition(0, 0);")]
+    if not path.is_file():
+        warn("sign-in: MobileSignInActivity not found; sign-in unchanged")
+        return
+    t = rd(path)
+    if any(t.count(old) != 1 for old, _ in pairs) or "private void openSignInUrl()" not in t:
+        warn("sign-in: MeeTube's sign-in code changed; sign-in unchanged")
+        return
+    for old, new in pairs:
+        t = t.replace(old, new)
+    wr(path, t)
+
+
+def patch_you_support(root):
+    """You page: no "Support MaxTube" pill at the bottom (owner 2026-12-10)."""
+    path = root / "mobile/src/stmobile/java/com/newtube/mobile/ui/browse/MobileBrowseActivity.java"
+    old = "        mYouRows.addView(support, params);\n"
+    if not path.is_file() or rd(path).count(old) != 1 or "R.string.mobile_you_support" not in rd(path):
+        warn("You page: Support pill not found; it stays")
+        return
+    wr(path, rd(path).replace(old, "        // MAXTUBE: no Support pill on the You page (owner 2026-12-10)\n"))
 
 
 def patch_theme(root):
@@ -331,6 +397,8 @@ def main():
     patch_source_link(root, a.repo)
     patch_tv_install(root, a.repo)
     patch_about(root)
+    patch_you_support(root)
+    patch_signin(root)
     channel_tabs.apply(root, rd, wr, warn)
     patch_theme(root)
     patch_buffer(root)
