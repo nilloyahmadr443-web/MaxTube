@@ -80,7 +80,7 @@ label.f{display:block;margin-top:10px;font-size:13px;color:var(--mut)}
   <div class="wrap">
     <div class="tabs">
       <button class="tab on" data-t="dash">ড্যাশবোর্ড</button>
-      <button class="tab" data-t="settings">সেটিংস</button>
+      <button class="tab" data-t="settings">থিম ও সেটিংস</button>
       <button class="tab" data-t="phones">ফোনগুলো</button>
     </div>
     <section id="t-dash"></section>
@@ -148,13 +148,14 @@ function renderDash(){var s=S;if(!s)return;
    '<p class="mut" style="margin-top:12px">ভার্সন, দেশ, মডেল আর ভাষার হিসাব গত ৩০ দিনে অ্যাপ খোলা ফোনগুলোর। কারো নাম, ইমেইল, অ্যাকাউন্ট বা কী দেখছেন তা কখনো জানা হয় না।</p>'}
 
 var SETS=[
- {k:"theme",t:"থিম (Light / Dark)",d:"অ্যাপের রং কেমন হবে।",o:[["system","ফোনের মতো"],["light","Light"],["dark","Dark"]]},
+ {k:"theme",t:"থিম: Light / Dark",d:"অ্যাপ সাদা (Light) না কালো (Dark) হবে। \"ফোনের মতো\" = ফোনে যেটা চালু, সেটা।",o:[["system","ফোনের মতো"],["light","Light (সাদা)"],["dark","Dark (কালো)"]]},
+ {k:"accent",t:"রং-থিম",d:"বাটন, আইকন আর হাইলাইটের রং।",o:[[0,"Ember (লাল)"],[1,"Sakura (গোলাপি)"],[2,"Sunset (কমলা)"],[3,"Honey (হলুদ)"],[4,"Jade (সবুজ)"],[5,"Ocean (নীল)"],[6,"Amethyst (বেগুনি)"],[7,"Pearl (সাদা)"]]},
  {k:"liquid",t:"Liquid glass ইফেক্ট",d:"কাচের মতো ঝকঝকে ইফেক্ট। বন্ধ করলে সাধারণ ঝাপসা কাচ।",o:[[true,"চালু"],[false,"বন্ধ"]]},
  {k:"splash",t:"খোলার অ্যানিমেশন",d:"অ্যাপ খোলার সময় যে অ্যানিমেশন দেখায়।",o:[[1,"Glass tile"],[2,"Glass shadow"],[3,"Trace"],[4,"Pill"],[5,"Ripple"],[0,"বন্ধ"]]},
  {k:"buffer",t:"ভিডিও বাফার",d:"ভিডিও আগে থেকে কতটা নামিয়ে রাখবে। বেশি হলে নেট ধীর হলেও কম থামে।",o:[["low","কম"],["medium","মাঝারি"],["high","বেশি (৭৫ সেকেন্ড)"],["highest","সবচেয়ে বেশি (২ মিনিট)"]]}];
 var pick={};
 function profileCard(){var p=C.profile;
-  return '<div class="card"><h2>সম্পূর্ণ সেটিংস (অ্যাপের Settings-এর সবকিছু)</h2>'+
+  return '<div class="card"><h2>আরও: অ্যাপের Settings-এর সবকিছু একসাথে (ঐচ্ছিক)</h2>'+
   '<p class="mut">অ্যাপের Settings-এ যা যা আছে — হোম, প্লেয়ার, ভিডিও মান, সাবটাইটেল, বাটন, থিম, আইকন সবকিছু — একসাথে নিয়ন্ত্রণ করুন:<br>'+
   '১. নিজের ফোনে MaxTube যেমন চান তেমন সাজান।<br>২. MaxTube → <b>Settings → Backup → Save settings to a file</b> চাপুন, ফাইলটা ফোনে সংরক্ষণ করুন।<br>৩. নিচে সেই ফাইলটা দিন।<br>'+
   'কারো অ্যাকাউন্ট, দেখার ইতিহাস, ডাউনলোড বা পাসওয়ার্ড এতে থাকে না, বদলায়ও না।</p>'+
@@ -176,12 +177,13 @@ function bindProfile(){
     api("/api/admin/profile",{method:"PUT",body:JSON.stringify({push:true})}).then(function(c){C=c;renderSettings();toast("সবার ফোনে প্রয়োগের জন্য পাঠানো হয়েছে")})};
   if($("pdel"))$("pdel").onclick=function(){if(!confirm("ফাইলটি মুছে ফেলবেন? যাঁদের ফোনে আগেই বসেছে, তাঁদের সেটিংস বদলাবে না।"))return;
     api("/api/admin/profile",{method:"DELETE"}).then(function(c){C=c;renderSettings();toast("ফাইলটি মুছে ফেলা হয়েছে")})}}
-function renderSettings(){if(!C)return;var h=profileCard()+'<div class="card"><h2>দ্রুত সেটিংস</h2><p class="mut">প্রতিটি সেটিং বেছে নিয়ে দুইভাবে সংরক্ষণ করা যায়:<br>• <b>নতুন ইনস্টলের জন্য</b> — যাঁরা এখন থেকে নতুন করে অ্যাপ ইনস্টল করবেন, তাঁরা শুরুতে এটাই পাবেন।<br>• <b>সবার ফোনে প্রয়োগ</b> — যাঁদের অ্যাপ আছে, তাঁদের ফোনেও পরের বার অ্যাপ খোলার সময় একবার এটা বসে যাবে। পরে তাঁরা চাইলে নিজে বদলাতে পারবেন।</p>';
+function renderSettings(){if(!C)return;var h='<div class="card"><h2>ডিফল্ট থিম ও সেটিংস</h2><p class="mut">প্রতিটি সেটিং বেছে নিয়ে দুইভাবে সংরক্ষণ করা যায়:<br>• <b>নতুন ইনস্টলের জন্য</b> — যাঁরা এখন থেকে নতুন করে অ্যাপ ইনস্টল করবেন, তাঁরা শুরুতে এটাই পাবেন।<br>• <b>সবার ফোনে প্রয়োগ</b> — যাঁদের অ্যাপ আছে, তাঁদের ফোনেও পরের বার অ্যাপ খোলার সময় একবার এটা বসে যাবে। পরে তাঁরা চাইলে নিজে বদলাতে পারবেন।</p>';
   SETS.forEach(function(s){var cur=C.settings[s.k];var sel=(s.k in pick)?pick[s.k]:cur.v;
    h+='<div class="set"><h3>'+s.t+'</h3><div class="mut">'+s.d+' এখন: <span class="chip">'+esc(label(s,cur.v))+'</span>'+(cur.rev?' · সবার ফোনে প্রয়োগ হয়েছে '+bn(cur.rev)+' বার':'')+'</div><div class="opts">'+
    s.o.map(function(o){return '<button class="opt'+(o[0]===sel?' on':'')+'" data-k="'+s.k+'" data-v=\''+esc(JSON.stringify(o[0]))+'\'>'+esc(o[1])+'</button>'}).join("")+
    '</div><div class="row"><button class="btn ghost" data-save="'+s.k+'">নতুন ইনস্টলের জন্য সংরক্ষণ</button><button class="btn" data-push="'+s.k+'">সবার ফোনে প্রয়োগ</button></div></div>'});
   h+='<div class="set"><h3>কত পর পর হিসাব পাঠাবে</h3><div class="mut">অ্যাপ খোলা থাকলে কত মিনিট পর পর প্যানেলে জানাবে (৫–১২০ মিনিট)। কম রাখলে "এখন ব্যবহার করছেন" বেশি সঠিক হয়।</div><div class="row" style="margin-top:10px"><input id="pingm" type="number" min="5" max="120" style="max-width:120px" value="'+C.ping_minutes+'"><button class="btn ghost" id="pingsave">সংরক্ষণ</button></div></div></div>';
+  h+=profileCard();
   $("t-settings").innerHTML=h;bindProfile();
   Array.prototype.forEach.call(document.querySelectorAll(".opt"),function(b){b.onclick=function(){pick[b.dataset.k]=JSON.parse(b.dataset.v);renderSettings()}});
   Array.prototype.forEach.call(document.querySelectorAll("[data-save],[data-push]"),function(b){b.onclick=function(){var k=b.dataset.save||b.dataset.push;var push=!!b.dataset.push;

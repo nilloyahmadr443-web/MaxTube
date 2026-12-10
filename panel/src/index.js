@@ -13,6 +13,7 @@ const LATEST_URL = "https://github.com/nilloyahmadr443-web/MaxTube/releases/late
 export const DEFAULT_CONFIG = {
   settings: {
     theme: { v: "system", rev: 0 },
+    accent: { v: 0, rev: 0 },
     liquid: { v: true, rev: 0 },
     splash: { v: 1, rev: 0 },
     buffer: { v: "highest", rev: 0 },
@@ -24,6 +25,7 @@ export const DEFAULT_CONFIG = {
 
 const SETTING_RULES = {
   theme: (v) => ["system", "light", "dark"].includes(v),
+  accent: (v) => Number.isInteger(v) && v >= 0 && v <= 7,
   liquid: (v) => typeof v === "boolean",
   splash: (v) => Number.isInteger(v) && v >= 0 && v <= 5,
   buffer: (v) => ["low", "medium", "high", "highest"].includes(v),

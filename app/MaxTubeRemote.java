@@ -258,6 +258,14 @@ public final class MaxTubeRemote {
                 call("com.newtube.mobile.ui.common.ThemeMode", "set", new Class<?>[]{Context.class, int.class}, sApp, mode);
                 return true;
             }
+            case "accent": {
+                int index = Integer.parseInt(String.valueOf(v));
+                if (index < 0 || index > 7) {
+                    return false;
+                }
+                call("com.newtube.mobile.ui.common.Accent", "set", new Class<?>[]{Context.class, int.class}, sApp, index);
+                return true;
+            }
             case "liquid":
                 call("com.newtube.mobile.ui.common.Glass", "setLiquid", new Class<?>[]{Context.class, boolean.class},
                         sApp, Boolean.TRUE.equals(v) || "true".equals(String.valueOf(v)));
