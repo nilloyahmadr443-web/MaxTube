@@ -1,18 +1,18 @@
 {
  "package": {
-  "downloadUrl": "https://github.com/nilloyahmadr443-web/MaxTube/releases/download/tv-v1.1.7-m1/MaxTubeTV_1.1.7_universal.apk",
+  "downloadUrl": "https://github.com/nilloyahmadr443-web/MaxTube/releases/download/tv-v1.1.7-m2/MaxTubeTV_1.1.7_universal.apk",
   "downloadUrlList": [
-   "https://github.com/nilloyahmadr443-web/MaxTube/releases/download/tv-v1.1.7-m1/MaxTubeTV_1.1.7_universal.apk"
+   "https://github.com/nilloyahmadr443-web/MaxTube/releases/download/tv-v1.1.7-m2/MaxTubeTV_1.1.7_universal.apk"
   ],
   "downloadUrlList_armeabi-v7a": [
-   "https://github.com/nilloyahmadr443-web/MaxTube/releases/download/tv-v1.1.7-m1/MaxTubeTV_1.1.7_armeabi-v7a.apk"
+   "https://github.com/nilloyahmadr443-web/MaxTube/releases/download/tv-v1.1.7-m2/MaxTubeTV_1.1.7_armeabi-v7a.apk"
   ],
   "downloadUrlList_arm64-v8a": [
-   "https://github.com/nilloyahmadr443-web/MaxTube/releases/download/tv-v1.1.7-m1/MaxTubeTV_1.1.7_arm64-v8a.apk"
+   "https://github.com/nilloyahmadr443-web/MaxTube/releases/download/tv-v1.1.7-m2/MaxTubeTV_1.1.7_arm64-v8a.apk"
   ]
  },
  "1.1.7": {
-  "versionCode": 1010701,
+  "versionCode": 1010702,
   "changelog": [
    "An equalizer and spatial sound in the player.",
    "Shorts: the next short starts in well under a second, and the Shorts page fills in at once.",
