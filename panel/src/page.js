@@ -58,6 +58,11 @@ td.n{text-align:right;font-weight:600;white-space:nowrap}
 .btn{border:0;border-radius:12px;padding:10px 14px;cursor:pointer;background:var(--brand);color:#fff;font-weight:600}
 .btn.ghost{background:transparent;border:1px solid var(--line);color:var(--ink)}
 .btn.danger{background:#dc2626}
+.lic-in{width:100%;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--card)}
+.codes{font-family:ui-monospace,Menlo,monospace;font-size:15px;white-space:pre-wrap;background:var(--soft);border-radius:14px;padding:12px;margin:10px 0;user-select:all}
+.pill{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:600;white-space:nowrap}
+.pill.ok{background:#05966922;color:var(--ok)}.pill.no{background:#dc262622;color:#dc2626}.pill.free{background:#d9770622;color:var(--warn)}
+.swt{display:flex;align-items:center;gap:12px;cursor:pointer}.swt input{width:22px;height:22px;accent-color:var(--brand)}
 .btn:disabled{opacity:.5;cursor:default}
 input[type=text],input[type=password],input[type=url],input[type=number],textarea,select{width:100%;border:1px solid var(--line);background:var(--card);border-radius:12px;padding:10px 12px;font-size:16px}
 textarea{min-height:110px;resize:vertical}
@@ -89,11 +94,13 @@ label.f{display:block;margin-top:10px;font-size:13px;color:var(--mut)}
       <button class="tab" data-t="settings">থিম ও সেটিংস</button>
       <button class="tab" data-t="music">MaxMusic</button>
       <button class="tab" data-t="phones">ফোনগুলো</button>
+      <button class="tab" data-t="lic">সাবস্ক্রিপশন</button>
     </div>
     <section id="t-dash"></section>
     <section id="t-settings" class="hide"></section>
     <section id="t-music" class="hide"></section>
     <section id="t-phones" class="hide"></section>
+    <section id="t-lic" class="hide"></section>
   </div>
 </div>
 <div id="toast" class="toast"></div>
@@ -126,8 +133,8 @@ $("logout").onclick=function(){api("/api/logout",{method:"POST"}).then(showLogin
 $("reload").onclick=function(){load();toast("নতুন তথ্য আনা হয়েছে")};
 Array.prototype.forEach.call(document.querySelectorAll(".tab"),function(b){b.onclick=function(){
   Array.prototype.forEach.call(document.querySelectorAll(".tab"),function(x){x.classList.toggle("on",x===b)});
-  ["dash","settings","music","phones"].forEach(function(t){$("t-"+t).classList.toggle("hide",t!==b.dataset.t)});
-  try{localStorage.setItem("mt_tab",b.dataset.t)}catch(e){}}});
+  ["dash","settings","music","phones","lic"].forEach(function(t){$("t-"+t).classList.toggle("hide",t!==b.dataset.t)});
+  try{localStorage.setItem("mt_tab",b.dataset.t)}catch(e){}if(b.dataset.t==="lic")loadLic()}});
 
 var S=null,C=null;
 function load(){Promise.all([api("/api/admin/stats"),api("/api/admin/config")]).then(function(r){S=r[0];C=r[1];render();
@@ -217,6 +224,45 @@ function renderPhones(){var s=S;if(!s)return;
   $("t-phones").innerHTML='<div class="card"><h2>সাম্প্রতিক ফোন</h2><p class="mut">শেষ যাঁরা অ্যাপ খুলেছেন (সর্বোচ্চ ৬০টি)। প্রতিটি ফোন শুধু একটি এলোমেলো নম্বর দিয়ে চেনা যায়, কারো নাম-পরিচয় জানা যায় না।</p><div style="overflow-x:auto"><table><tr><th>ফোন</th><th>মডেল</th><th>ভার্সন</th><th>দেশ</th><th>শেষ খোলা</th><th>প্রথম</th><th>খুলেছেন</th></tr>'+
   s.recent.map(function(r){return '<tr><td><code>'+esc(r.id)+'</code></td><td>'+esc(r.model)+'<div class="mut">Android '+esc(ANDROID[r.sdk]||r.sdk)+'</div></td><td>'+esc(r.vn)+'</td><td>'+esc(COUNTRY[r.country]||r.country||"—")+'</td><td>'+ago(r.last_seen)+'</td><td>'+bdDate(r.first_seen)+'</td><td class="n">'+bn(r.starts)+' বার</td></tr>'}).join("")+'</table></div></div>'}
 
+
+// ---------- সাবস্ক্রিপশন (access codes) ----------
+var L=null,licFilter="free",lastCodes=null;
+function loadLic(){api("/api/admin/license").then(function(l){L=l;renderLic()}).catch(function(){})}
+function daysLeft(u){return Math.ceil((u-Date.now())/86400000)}
+function bdDay(t){return new Intl.DateTimeFormat("bn-BD",{timeZone:"Asia/Dhaka",day:"numeric",month:"long",year:"numeric"}).format(new Date(t))}
+function renderLic(){if(!L)return;var c=L.config,h="";
+  h+='<div class="grid">'+tile(L.active,"মেয়াদ চালু আছে","hot")+tile(L.unused,"অব্যবহৃত কোড")+tile(L.subs.length,"মোট অ্যাকাউন্ট")+tile(L.codes.filter(function(x){return x.used_by}).length,"ব্যবহৃত কোড")+'</div>';
+  h+='<div class="card"><h2>অ্যাপে কোড লাগবে কি না</h2><label class="swt"><input type="checkbox" id="lon"'+(c.on?" checked":"")+'><span><b>'+(c.on?"চালু — কোড ছাড়া MaxTube চলবে না":"বন্ধ — সবাই ফ্রি চালাতে পারছে")+'</b><div class="mut">চালু করার আগে অনুগ্রহ করে নিচে নিজের Gmail-কে access দিয়ে নিন, নইলে আপনার ফোনেও কোড চাইবে।</div></span></label>'+
+   '<div style="margin-top:14px"><b>Buy Now লিংক</b><div class="mut">অ্যাপের "Buy Now" চাপলে এই Page খুলবে (maxottify.com-এর MaxTube প্রোডাক্টের লিংক)।</div><div class="row" style="margin-top:8px"><input class="lic-in" id="lurl" style="flex:1" placeholder="https://maxottify.com/product/..." value="'+esc(c.buy_url)+'"><button class="btn ghost" id="lurlsave">সংরক্ষণ</button></div></div></div>';
+  h+='<div class="card"><h2>নতুন কোড বানান</h2><p class="mut">প্রতিটি কোড একবারই ব্যবহার করা যায়। কোড দিলে সেই Gmail-এর মেয়াদ এত দিন বাড়বে (আগের মেয়াদ থাকলে তার সাথে যোগ হবে)। বানানো কোডগুলো কপি করে maxottify.com-এ প্রোডাক্টের স্টকে (Codes) বসিয়ে দিন।</p>'+
+   '<div class="opts" id="ldays">'+[[30,"১ মাস"],[120,"৪ মাস"],[180,"৬ মাস"],[240,"৮ মাস"],[365,"১২ মাস"]].map(function(d){return '<button class="opt'+(d[0]===(renderLic.days||30)?" on":"")+'" data-d="'+d[0]+'">'+d[1]+'</button>'}).join("")+'</div>'+
+   '<div class="row"><label>কত দিন <input class="lic-in" id="ldn" type="number" min="1" max="3650" style="width:110px" value="'+(renderLic.days||30)+'"></label><label>কয়টি কোড <input class="lic-in" id="lcount" type="number" min="1" max="200" style="width:110px" value="10"></label><input class="lic-in" id="lnote" style="flex:1;min-width:160px" placeholder="নোট (ঐচ্ছিক), যেমন: maxottify ১ মাস"><button class="btn" id="lmake">কোড বানান</button></div>'+
+   (lastCodes?'<div class="set"><h3>নতুন '+bn(lastCodes.codes.length)+'টি কোড — '+bn(lastCodes.days)+' দিন</h3><div class="codes" id="lcodes">'+esc(lastCodes.codes.join("\n"))+'</div><button class="btn" id="lcopy">সব কপি করুন</button></div>':"")+'</div>';
+  h+='<div class="card"><h2>কাউকে নিজে access দিন</h2><p class="mut">যে Gmail দিয়ে সে MaxTube-এ সাইন ইন করে, সেটি লিখুন (নিজের জন্য বা কাউকে ফ্রি দিতে)।</p><div class="row"><input class="lic-in" id="gacc" style="flex:1;min-width:200px" placeholder="example@gmail.com"><input class="lic-in" id="gdays" type="number" style="width:110px" value="30" title="দিন"><span class="mut">দিন</span><button class="btn" id="ggive">access দিন</button></div></div>';
+  var shown=L.codes.filter(function(x){return licFilter==="all"||(licFilter==="free"?!x.used_by:!!x.used_by)});
+  h+='<div class="card"><h2>কোডগুলো</h2><div class="opts">'+[["free","অব্যবহৃত"],["used","ব্যবহৃত"],["all","সব"]].map(function(f){return '<button class="opt'+(licFilter===f[0]?" on":"")+'" data-f="'+f[0]+'">'+f[1]+'</button>'}).join("")+'</div>'+
+   (shown.length?'<div style="overflow-x:auto"><table><tr><th>কোড</th><th>দিন</th><th>নোট</th><th>অবস্থা</th><th></th></tr>'+shown.map(function(x){return '<tr><td><code>'+esc(x.code)+'</code></td><td>'+bn(x.days)+'</td><td>'+esc(x.note||"")+'</td><td>'+(x.used_by?'<span class="pill no">ব্যবহৃত</span><div class="mut">'+esc(x.used_by)+' · '+bdDate(x.used_at)+'</div>':'<span class="pill ok">অব্যবহৃত</span>')+'</td><td>'+(x.used_by?"":'<button class="btn ghost" data-del="'+esc(x.code)+'">মুছুন</button>')+'</td></tr>'}).join("")+'</table></div>':'<p class="mut">কোনো কোড নেই।</p>')+'</div>';
+  h+='<div class="card"><h2>অ্যাকাউন্ট ও মেয়াদ</h2>'+(L.subs.length?'<div style="overflow-x:auto"><table><tr><th>Gmail</th><th>মেয়াদ</th><th>শেষ খোলা</th><th></th></tr>'+L.subs.map(function(s){var d=daysLeft(s.until);
+    return '<tr><td>'+esc(s.account)+(s.note?'<div class="mut">'+esc(s.note)+'</div>':"")+'</td><td>'+(d>0?'<span class="pill ok">'+bn(d)+' দিন বাকি</span><div class="mut">'+bdDay(s.until)+' পর্যন্ত</div>':'<span class="pill no">মেয়াদ শেষ</span>')+'</td><td>'+(s.last_seen?ago(s.last_seen):"—")+'</td><td style="white-space:nowrap"><button class="btn ghost" data-add="'+esc(s.account)+'">+৩০ দিন</button> '+(d>0?'<button class="btn ghost" data-stop="'+esc(s.account)+'">বন্ধ</button>':"")+'</td></tr>'}).join("")+'</table></div>':'<p class="mut">এখনো কেউ কোড ব্যবহার করেননি।</p>')+'</div>';
+  $("t-lic").innerHTML=h;
+  $("lon").onchange=function(){var on=this.checked;if(on&&!confirm("চালু করলে কোড বা access ছাড়া কেউ MaxTube চালাতে পারবেন না। চালু করবেন?")){this.checked=false;return}
+    api("/api/admin/license/config",{method:"PUT",body:JSON.stringify({on:on})}).then(function(r){L.config=r.config;renderLic();toast(on?"চালু করা হয়েছে":"বন্ধ করা হয়েছে")})};
+  $("lurlsave").onclick=function(){api("/api/admin/license/config",{method:"PUT",body:JSON.stringify({buy_url:$("lurl").value})}).then(function(r){L.config=r.config;toast("লিংক সংরক্ষণ করা হয়েছে")}).catch(function(){toast("অনুগ্রহ করে https:// দিয়ে শুরু হওয়া সঠিক লিংক দিন")})};
+  Array.prototype.forEach.call(document.querySelectorAll("#ldays .opt"),function(b){b.onclick=function(){renderLic.days=+b.dataset.d;renderLic()}});
+  $("lmake").onclick=function(){var b=this,d=parseInt($("ldn").value,10),n=parseInt($("lcount").value,10);b.disabled=true;
+    api("/api/admin/license/codes",{method:"POST",body:JSON.stringify({days:d,count:n,note:$("lnote").value})}).then(function(r){lastCodes=r;renderLic.days=d;loadLic();toast(bn(r.codes.length)+"টি কোড বানানো হয়েছে")})
+    .catch(function(){toast("অনুগ্রহ করে দিন (১–৩৬৫০) ও কোডের সংখ্যা (১–২০০) ঠিকভাবে লিখুন");b.disabled=false})};
+  if($("lcopy"))$("lcopy").onclick=function(){var t=lastCodes.codes.join("\n");(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){toast("সব কোড কপি হয়েছে")}).catch(function(){toast("কোডগুলো নির্বাচন করে কপি করুন")})};
+  $("ggive").onclick=function(){var a=$("gacc").value.trim(),d=parseInt($("gdays").value,10);if(!a)return toast("অনুগ্রহ করে Gmail লিখুন");
+    api("/api/admin/license/sub",{method:"PUT",body:JSON.stringify({account:a,days:d})}).then(function(){toast("access দেওয়া হয়েছে");loadLic()}).catch(function(){toast("দুঃখিত, দেওয়া যায়নি")})};
+  Array.prototype.forEach.call(document.querySelectorAll("[data-f]"),function(b){b.onclick=function(){licFilter=b.dataset.f;renderLic()}});
+  Array.prototype.forEach.call(document.querySelectorAll("[data-del]"),function(b){b.onclick=function(){if(!confirm("এই কোডটি মুছে ফেলবেন? এরপর এটি আর কাজ করবে না।"))return;
+    api("/api/admin/license/code",{method:"DELETE",body:JSON.stringify({code:b.dataset.del})}).then(function(){toast("মুছে ফেলা হয়েছে");loadLic()})}});
+  Array.prototype.forEach.call(document.querySelectorAll("[data-add]"),function(b){b.onclick=function(){
+    api("/api/admin/license/sub",{method:"PUT",body:JSON.stringify({account:b.dataset.add,days:30})}).then(function(){toast("৩০ দিন যোগ হয়েছে");loadLic()})}});
+  Array.prototype.forEach.call(document.querySelectorAll("[data-stop]"),function(b){b.onclick=function(){if(!confirm(b.dataset.stop+" — এর মেয়াদ এখনই বন্ধ করবেন?"))return;
+    api("/api/admin/license/sub",{method:"PUT",body:JSON.stringify({account:b.dataset.stop,stop:true})}).then(function(){toast("বন্ধ করা হয়েছে");loadLic()})}});
+}
 function render(){renderDash();renderSettings();renderPhones();
   var t;try{t=localStorage.getItem("mt_tab")}catch(e){}if(t){var b=document.querySelector('.tab[data-t="'+t+'"]');if(b)b.click()}}
 

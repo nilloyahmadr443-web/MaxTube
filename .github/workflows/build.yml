@@ -194,7 +194,7 @@ jobs:
       - name: Make it MaxTube TV
         if: steps.up.outputs.skip == '0'
         id: patch
-        run: python3 maxtube_tv.py patch src --rev "${{ steps.up.outputs.rev }}" --repo "$GITHUB_REPOSITORY" --github-output "$GITHUB_OUTPUT" --strict
+        run: python3 maxtube_tv.py patch src --rev "${{ steps.up.outputs.rev }}" --repo "$GITHUB_REPOSITORY" --panel "$PANEL" --github-output "$GITHUB_OUTPUT" --strict
 
       - name: Signing key
         if: steps.up.outputs.skip == '0'

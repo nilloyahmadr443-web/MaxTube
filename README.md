@@ -27,6 +27,20 @@ getting `MaxTube.apk`) with `MaxTubeTV_<version>_{armeabi-v7a,arm64-v8a,universa
 `maxtube_tv.json` (the TVs' update file) to `main`. MaxTube's Settings → About → "Install on my TV" installs
 the newest of these releases over Wi-Fi; the download page links it at `/MaxTube-TV.apk`.
 
+## Access codes (MaxTube Premium)
+
+When the owner switches it on (admin panel → সাবস্ক্রিপশন), MaxTube and MaxTube TV run only for a Google account
+with time left:
+
+- The customer buys a code on maxottify.com (Buy Now in the app opens the link set in the panel). Codes are
+  made in the panel (1 / 4 / 6 / 8 / 12 months or any number of days) and put into that product's stock.
+- In the app: sign in with Google, enter the code once. Its days are added to that Gmail, so every phone and TV
+  signed in with it works until the date; no code or Buy screen shows meanwhile. When the time is over the code
+  screen comes back.
+- The owner can also give or stop access for a Gmail, see used / unused codes and every account's date.
+- While the switch is off (the default), or before a phone ever reached the panel, the app runs as before.
+- Code: `app/MaxTubeLicense.java` (screen + check), `panel/src/license.js` (server).
+
 ## License
 
 GPL-3.0, like MeeTube (see `LICENSE`). The full source of every MaxTube release is MeeTube's source at

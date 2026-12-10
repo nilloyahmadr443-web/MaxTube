@@ -474,6 +474,42 @@ def patch_remote(root, panel):
     wr(dest, rd(REMOTE_SRC).replace("@@MAXTUBE_PANEL@@", panel.rstrip("/")))
 
 
+LICENSE_SRC = pathlib.Path(__file__).resolve().parent / "app" / "MaxTubeLicense.java"
+
+
+def license_source(panel, signin, free, tv):
+    return (LICENSE_SRC.read_text(encoding="utf-8").replace("@@MAXTUBE_PANEL@@", panel.rstrip("/"))
+            .replace("@@SIGNIN@@", signin).replace("@@FREE@@", ",".join(free)).replace("@@TV@@", "true" if tv else "false"))
+
+
+LICENSE_ACTIVITY = ('        <!-- MAXTUBE(access codes): the code / Buy Now screen -->\n'
+                    '        <activity android:name="com.maxtube.remote.MaxTubeLicense$Gate" android:exported="false"\n'
+                    '            android:theme="@android:style/Theme.Material.NoActionBar"\n'
+                    '            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|uiMode"\n'
+                    '            android:windowSoftInputMode="adjustResize" />\n')
+
+
+def patch_license(root, panel):
+    """Access codes (owner 2026-12-10): MaxTube runs only for a Google account with time left (MaxTubeLicense)."""
+    if not panel:
+        warn("no --panel given: access codes left out")
+        return
+    app = root / "mobile/src/stmobile/java/com/newtube/mobile/MobileMainApplication.java"
+    man = root / "mobile/src/stmobile/AndroidManifest.xml"
+    signin = root / "mobile/src/stmobile/java/com/newtube/mobile/ui/signin/MobileSignInActivity.java"
+    t = rd(app) if app.is_file() else ""
+    anchor = "com.maxtube.remote.MaxTubeRemote.init(this); // MAXTUBE: admin panel link\n"
+    if t.count(anchor) != 1 or not man.is_file() or rd(man).count("    </application>") != 1 or not signin.is_file():
+        warn("access codes: MeeTube's app start, manifest or sign-in moved; access codes left out")
+        return
+    m = re.search(r"^([ \t]*)" + re.escape(anchor), t, re.M)
+    wr(app, t[:m.end()] + m.group(1) + "com.maxtube.remote.MaxTubeLicense.init(this); // MAXTUBE: access codes\n" + t[m.end():])
+    wr(man, rd(man).replace("    </application>", LICENSE_ACTIVITY + "    </application>"))
+    dest = root / "mobile/src/stmobile/java/com/maxtube/remote/MaxTubeLicense.java"
+    wr(dest, license_source(panel, "com.newtube.mobile.ui.signin.MobileSignInActivity",
+                            ["com.newtube.mobile.ui.signin.", "com.newtube.mobile.ui.update.", "com.maxtube."], False))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("root")
@@ -501,6 +537,7 @@ def main():
     patch_buffer(root)
     patch_update_check(root)
     patch_remote(root, a.panel)
+    patch_license(root, a.panel)
     print(f"MaxTube {name}: versionCode {code} (MeeTube {upstream}, rev {a.rev}), {n} names changed, "
           f"{len(warnings)} warnings")
     if warnings and a.strict:

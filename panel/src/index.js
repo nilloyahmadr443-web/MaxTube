@@ -6,6 +6,7 @@
 import { PAGE, SCRIPT } from "./page.js";
 import { ICON_PNG } from "./icons.js";
 import { MM_ITEMS, mmRule } from "./mm.js";
+import { LICENSE_TABLES, appLicense, appRedeem, adminLicense } from "./license.js";
 
 export const ICONS = ["Default", "Classic", "Fantasy", "GlassHeart", "Ruby", "Play", "PlayDark", "Blaze",
   "RedCrt", "Chrome", "PixelPlay", "StarryNight", "ViceCity"];
@@ -58,6 +59,7 @@ async function init(env) {
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)`),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS auth_fail (ip TEXT PRIMARY KEY, n INTEGER, first INTEGER, until INTEGER)`),
     env.DB.prepare(`CREATE INDEX IF NOT EXISTS devices_last ON devices (last_seen)`),
+    ...LICENSE_TABLES.map((s) => env.DB.prepare(s)),
   ]);
   ready = true;
 }
@@ -301,6 +303,10 @@ async function admin(req, env, path) {
     await saveConfig(env, c);
     return json(c);
   }
+  if (path.startsWith("/api/admin/license")) {
+    const r = await adminLicense(req, env, path, b);
+    if (r) return r;
+  }
   if (path === "/api/admin/ping" && req.method === "PUT") {
     if (!Number.isInteger(b.minutes) || b.minutes < 5 || b.minutes > 120) return json({ error: "bad_value" }, 400);
     c.ping_minutes = b.minutes;
@@ -325,6 +331,8 @@ export default {
       await init(env);
       if (path === "/api/app/hello" && req.method === "POST") return await hello(req, env);
       if (path === "/api/app/profile" && req.method === "GET") return await appProfile(env);
+      if (path === "/api/app/license" && req.method === "POST") return await appLicense(req, env);
+      if (path === "/api/app/redeem" && req.method === "POST") return await appRedeem(req, env);
       if (path === "/api/login" && req.method === "POST") return await login(req, env);
       if (path === "/api/logout" && req.method === "POST") return json({ ok: true }, 200, { "set-cookie": cookie("", 0) });
       if (path === "/api/me") return json({ admin: await isAdmin(req, env) });

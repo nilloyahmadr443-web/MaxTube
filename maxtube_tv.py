@@ -126,12 +126,35 @@ def patch_links(root, repo):
     wr(path, t)
 
 
+def patch_license(root, panel):
+    """Access codes: MaxTube TV runs only for a Google account with time left (same panel and code as the phone)."""
+    import maxtube_patch
+    if not panel:
+        warn("no --panel given: access codes left out")
+        return
+    app = root / "smarttubetv/src/main/java/com/liskovsoft/smartyoutubetv2/tv/ui/main/MainApplication.java"
+    man = root / "smarttubetv/src/main/AndroidManifest.xml"
+    t = rd(app) if app.is_file() else ""
+    m = re.search(r"^([ \t]*)super\.onCreate\(\);[^\n]*\n", t, re.M)
+    if m is None or not man.is_file() or rd(man).count("    </application>") != 1 \
+            or "com.liskovsoft.smartyoutubetv2.tv.ui.signin.SignInActivity" not in rd(man):
+        warn("access codes: MeeTube TV's app start or manifest moved; access codes left out")
+        return
+    wr(app, t[:m.end()] + m.group(1) + "com.maxtube.remote.MaxTubeLicense.init(this); // MAXTUBE: access codes\n" + t[m.end():])
+    wr(man, rd(man).replace("    </application>", maxtube_patch.LICENSE_ACTIVITY + "    </application>"))
+    dest = root / "smarttubetv/src/main/java/com/maxtube/remote/MaxTubeLicense.java"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    wr(dest, maxtube_patch.license_source(panel, "com.liskovsoft.smartyoutubetv2.tv.ui.signin.SignInActivity",
+                                         ["com.liskovsoft.smartyoutubetv2.tv.ui.signin.", "com.maxtube."], True))
+
+
 def patch(a):
     root = pathlib.Path(a.root)
     upstream, code, name = patch_gradle(root, a.rev)
     patch_update_urls(root, a.repo)
     n = rebrand_strings(root)
     patch_links(root, a.repo)
+    patch_license(root, a.panel)
     print(f"MaxTube TV {name}: versionCode {code} (MeeTube TV {upstream}, rev {a.rev}), {n} names changed, "
           f"{len(warnings)} warnings")
     if warnings and a.strict:
@@ -186,6 +209,7 @@ def main():
     p.add_argument("--repo", required=True)
     p.add_argument("--github-output")
     p.add_argument("--strict", action="store_true")
+    p.add_argument("--panel", default="")
     m = sp.add_parser("manifest")
     m.add_argument("--upstream")
     m.add_argument("--dist", required=True)
