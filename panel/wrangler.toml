@@ -1,0 +1,9 @@
+name = "maxtube-admin"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "maxtube-db"
+database_id = "9f01a059-0015-47b8-b6ba-fc71d9333ad3"

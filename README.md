@@ -19,3 +19,12 @@ Installed MaxTube apps read `maxtube.json` from the latest release and offer the
 
 GPL-3.0, like MeeTube (see `LICENSE`). The full source of every MaxTube release is MeeTube's source at
 the tag named in the release plus `maxtube_patch.py` from this repository.
+
+## Admin panel
+
+`panel/` is a Cloudflare Worker + D1 (`maxtube-admin`). Installed apps say "hello" to it
+(`app/MaxTubeRemote.java`, added by `maxtube_patch.py --panel`) with an anonymous random install id,
+app version, Android version, phone model and language; it answers with the owner's settings:
+quick settings (theme, liquid glass, launch animation, video buffer) and optionally a full settings file
+(the app's own Settings → Backup → "Save settings to a file" format). Each can be a default for new
+installs or pushed once to every phone. No account, history or anything watched is ever sent.

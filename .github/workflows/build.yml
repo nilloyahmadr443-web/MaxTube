@@ -29,6 +29,7 @@ concurrency:
 env:
   UPSTREAM: yashoncode/meetube
   # SHA-256 of MaxTube's signing certificate: a build signed with anything else is never published
+  PANEL: https://maxtube-admin.nilloyahmadr443.workers.dev
   CERT_SHA256: 7da14a34c770118476ad187750b86eb08cc5c416153032cb96fb577c45efa536
 
 jobs:
@@ -56,7 +57,7 @@ jobs:
             echo "skip=1" >> "$GITHUB_OUTPUT"; echo "Already built - nothing to do."; exit 0
           fi
           {
-            echo "skip=0"; echo "tag=$tag"; echo "rev=$n"
+            echo "skip=0"; echo "tag=$tag"; echo "rev=$((n + 1))"
             echo "latest=$([ "$tag" = "$latest" ] && echo true || echo false)"
           } >> "$GITHUB_OUTPUT"
 
@@ -74,7 +75,7 @@ jobs:
       - name: Make it MaxTube
         if: steps.up.outputs.skip == '0'
         id: patch
-        run: python3 maxtube_patch.py src --rev "${{ steps.up.outputs.rev }}" --repo "$GITHUB_REPOSITORY" --github-output "$GITHUB_OUTPUT"
+        run: python3 maxtube_patch.py src --rev "${{ steps.up.outputs.rev }}" --repo "$GITHUB_REPOSITORY" --panel "$PANEL" --github-output "$GITHUB_OUTPUT"
 
       - name: Signing key
         if: steps.up.outputs.skip == '0'

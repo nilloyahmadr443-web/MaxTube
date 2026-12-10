@@ -130,9 +130,11 @@ def patch_theme(root):
     path = root / "mobile/src/stmobile/java/com/newtube/mobile/ui/common/ThemeMode.java"
     old = ("        if (!prefs.contains(KEY_MODE)) {\n"
            "            int initial = DARK; // MEETUBE: the floating-glass design is dark-first\n")
-    new = ("        if (!prefs.contains(KEY_MODE) || !prefs.getBoolean(\"maxtube_theme_v1\", false)) {\n"
+    # the "done once" mark lives in MaxTube's own file: a settings file import rewrites newtube_theme
+    new = ("        android.content.SharedPreferences maxtube = app.getSharedPreferences(\"maxtube_flags\", Context.MODE_PRIVATE);\n"
+           "        if (!prefs.contains(KEY_MODE) || !maxtube.getBoolean(\"theme_v1\", prefs.getBoolean(\"maxtube_theme_v1\", false))) {\n"
            "            // MAXTUBE: follow the phone's light/dark setting by default (once, also for earlier MaxTube installs)\n"
-           "            prefs.edit().putBoolean(\"maxtube_theme_v1\", true).apply();\n"
+           "            maxtube.edit().putBoolean(\"theme_v1\", true).apply();\n"
            "            int initial = SYSTEM;\n")
     if not path.is_file() or old not in rd(path):
         warn("theme default: MeeTube's code changed, kept MeeTube's default")
@@ -148,7 +150,9 @@ BUFFER_METHOD = '''
      */
     private void maxTubeBufferOnce() {
         SharedPreferences prefs = mContext.getSharedPreferences(PLAYER_PREFS_NAME, Context.MODE_PRIVATE);
-        if (prefs.getBoolean("maxtube_buffer_v1", false)) {
+        // the "done once" mark lives in MaxTube's own file: a settings file import rewrites the player's
+        SharedPreferences maxtube = mContext.getSharedPreferences("maxtube_flags", Context.MODE_PRIVATE);
+        if (maxtube.getBoolean("buffer_v1", prefs.getBoolean("maxtube_buffer_v1", false))) {
             return;
         }
         if (!prefs.getBoolean(PlayerData.KEY_BUFFER_USER_CHOSEN, false)) {
@@ -157,7 +161,7 @@ BUFFER_METHOD = '''
             playerData.persistNow();
         }
         com.liskovsoft.smartyoutubetv2.common.utils.Utils.post(
-                () -> prefs.edit().putBoolean("maxtube_buffer_v1", true).apply());
+                () -> maxtube.edit().putBoolean("buffer_v1", true).apply());
     }
 '''
 
@@ -179,11 +183,39 @@ def patch_buffer(root):
     wr(path, t)
 
 
+REMOTE_SRC = pathlib.Path(__file__).resolve().parent / "app" / "MaxTubeRemote.java"
+
+
+def patch_remote(root, panel):
+    """MaxTube admin panel link: copy MaxTubeRemote.java in and start it from the Application."""
+    if not panel:
+        warn("no --panel given: admin panel link left out")
+        return
+    must(re.fullmatch(r"https://[a-z0-9.-]+(/[A-Za-z0-9._/-]*)?", panel) is not None, "bad --panel URL")
+    app = root / "mobile/src/stmobile/java/com/newtube/mobile/MobileMainApplication.java"
+    if not app.is_file():
+        warn("admin panel: MobileMainApplication.java moved, panel link left out")
+        return
+    t = rd(app)
+    call = "com.maxtube.remote.MaxTubeRemote.init(this); // MAXTUBE: admin panel link\n"
+    m = re.search(r"^([ \t]*)ThemeMode\.init\(this,[^\n]*\n", t, re.M)
+    if m is None:
+        m = re.search(r"^([ \t]*)super\.onCreate\(\);[^\n]*\n", t, re.M)
+    if m is None:
+        warn("admin panel: no place to start it in MobileMainApplication, panel link left out")
+        return
+    wr(app, t[:m.end()] + m.group(1) + call + t[m.end():])
+    dest = root / "mobile/src/stmobile/java/com/maxtube/remote/MaxTubeRemote.java"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    wr(dest, rd(REMOTE_SRC).replace("@@MAXTUBE_PANEL@@", panel.rstrip("/")))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("root")
     ap.add_argument("--rev", type=int, default=0)
     ap.add_argument("--repo", required=True)
+    ap.add_argument("--panel", default="")
     ap.add_argument("--github-output")
     a = ap.parse_args()
     must(0 <= a.rev <= 99, "rev must be 0..99")
@@ -194,6 +226,7 @@ def main():
     patch_source_link(root, a.repo)
     patch_theme(root)
     patch_buffer(root)
+    patch_remote(root, a.panel)
     print(f"MaxTube {name}: versionCode {code} (MeeTube {upstream}, rev {a.rev}), {n} names changed, "
           f"{len(warnings)} warnings")
     if a.github_output:
