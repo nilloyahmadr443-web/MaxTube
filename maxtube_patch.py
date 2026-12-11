@@ -380,43 +380,150 @@ def patch_you_support(root):
     wr(path, rd(path).replace(old, "        // MAXTUBE: no Support pill on the You page (owner 2026-12-10)\n"))
 
 
+HOME_TABS_METHODS = """
+    // MAXTUBE(home tabs, owner 2026-12-11): the top row like the official app - Home, Subs, Music, Live, More - on its
+    // own strip, so it also stays over Subscriptions (whose channel avatars keep using mStrip under it).
+    private static final int[] MAXTUBE_MAIN_TABS = {MediaGroup.TYPE_MUSIC, MediaGroup.TYPE_LIVE};
+    private static final int[] MAXTUBE_MORE_TABS = {MediaGroup.TYPE_GAMING, MediaGroup.TYPE_NEWS, MediaGroup.TYPE_SPORTS};
+    private static final long MAXTUBE_MORE_ID = 3_000_000;
+
+    private List<FeedStrip.Item> maxtubeHomeTabs() {
+        List<FeedStrip.Item> tabs = new ArrayList<>();
+        tabs.add(new FeedStrip.Item(MediaGroup.TYPE_HOME, "Home", null, null));
+        if (findKnownSection(MediaGroup.TYPE_SUBSCRIPTIONS) != null) {
+            tabs.add(new FeedStrip.Item(MediaGroup.TYPE_SUBSCRIPTIONS, "Subs", null, null));
+        }
+        for (int id : MAXTUBE_MAIN_TABS) {
+            if (id == MediaGroup.TYPE_MUSIC && com.newtube.mobile.PhoneOnlyPrefs.hidesMusic(this)) {
+                continue;
+            }
+            BrowseSection section = findKnownSection(id);
+            if (section != null) {
+                tabs.add(new FeedStrip.Item(id, section.getTitle(), null, null));
+            }
+        }
+        boolean more = false;
+        for (int id : MAXTUBE_MORE_TABS) {
+            BrowseSection section = findKnownSection(id);
+            if (section == null) {
+                continue;
+            }
+            more = true;
+            if (id == mCurrentSectionId) { // the topic picked from More shows as a tab while it is open
+                tabs.add(new FeedStrip.Item(id, section.getTitle(), null, null));
+            }
+        }
+        if (more) {
+            tabs.add(new FeedStrip.Item(MAXTUBE_MORE_ID, "More", null, null));
+        }
+        return tabs;
+    }
+
+    private void syncTabs() {
+        if (mTabs == null || mStrip == null) {
+            return;
+        }
+        if (mStrip.mode() == FeedStrip.MODE_CHIPS) {
+            mTabs.show(FeedStrip.MODE_CHIPS, mStrip.list(), mStrip.selected());
+        } else if (mCurrentSectionId == MediaGroup.TYPE_SUBSCRIPTIONS
+                && com.newtube.mobile.ui.common.HomeBar.chipsShown(this)) {
+            mTabs.show(FeedStrip.MODE_CHIPS, maxtubeHomeTabs(), MediaGroup.TYPE_SUBSCRIPTIONS);
+        } else {
+            mTabs.show(FeedStrip.MODE_NONE, null, 0);
+        }
+    }
+
+    private void onTabPicked(FeedStrip.Item item) {
+        if (item.id == MAXTUBE_MORE_ID) {
+            showMoreTabs();
+            return;
+        }
+        if (mStrip.mode() != FeedStrip.MODE_CHIPS) { // over Subscriptions: a tab opens its section
+            if (item.id == mCurrentSectionId) {
+                return;
+            }
+            mSectionFromYou = false;
+            onSectionChosen((int) item.id);
+            return;
+        }
+        onStripPicked(item);
+        if (mStrip.mode() == FeedStrip.MODE_CHIPS) {
+            mTabs.select(mStrip.selected());
+        }
+    }
+
+    private void showMoreTabs() {
+        View anchor = mChipBar == mChipBarTrack ? mChipTrack : mChipRow;
+        android.widget.PopupMenu menu = new android.widget.PopupMenu(this, anchor, android.view.Gravity.END);
+        for (int id : MAXTUBE_MORE_TABS) {
+            BrowseSection section = findKnownSection(id);
+            if (section != null) {
+                menu.getMenu().add(0, id, 0, section.getTitle());
+            }
+        }
+        menu.setOnMenuItemClickListener(mi -> {
+            mSectionFromYou = false;
+            onSectionChosen(mi.getItemId());
+            return true;
+        });
+        menu.show();
+    }
+
+    /** Which strip the current section shows: chips on Home and its topics, avatars on Subscriptions. */
+"""
+
+
 def patch_home_tabs(root):
-    """Home's top chips like the official YouTube app (owner 2026-12-11): Home, Subs, Music, Live, then the other
-    topics - no chips with the names of channels the account watched (MeeTube issue #79's personal chips)."""
-    path = root / "mobile/src/stmobile/java/com/newtube/mobile/ui/browse/MobileBrowseActivity.java"
+    """Home's top row like the official YouTube app (owner 2026-12-11): Home, Subs, Music, Live, More (Gaming, News,
+    Sports) - no chips with the names of channels the account watched - and the row stays over Subscriptions, with
+    the channel avatars under it."""
+    base = root / "mobile/src/stmobile/java/com/newtube/mobile/ui/browse"
+    path, strip = base / "MobileBrowseActivity.java", base / "FeedStrip.java"
+    if not (path.is_file() and strip.is_file()):
+        warn("home tabs: MobileBrowseActivity/FeedStrip not found; Home chips unchanged")
+        return
+    t, f = rd(path), rd(strip)
+    nl = "\r\n" if "\r\n" in t else "\n"
+    fnl = "\r\n" if "\r\n" in f else "\n"
+    loop_start = "            long selected = mCurrentSectionId;\n            for (int chip : HOME_CHIPS) {\n"
+    loop_end = "            mStrip.show(chips.size() > 1 && com.newtube.mobile.ui.common.HomeBar.chipsShown(this)"
     edits = [
-        ("    private static final int[] HOME_CHIPS = {MediaGroup.TYPE_HOME, MediaGroup.TYPE_MUSIC,\n"
-         "            MediaGroup.TYPE_GAMING, MediaGroup.TYPE_NEWS, MediaGroup.TYPE_SPORTS, MediaGroup.TYPE_LIVE};\n",
-         "    private static final int[] HOME_CHIPS = {MediaGroup.TYPE_HOME, MediaGroup.TYPE_MUSIC, // MAXTUBE: official order\n"
-         "            MediaGroup.TYPE_LIVE, MediaGroup.TYPE_GAMING, MediaGroup.TYPE_NEWS, MediaGroup.TYPE_SPORTS};\n"),
-        ("                    chips.add(new FeedStrip.Item(chip, chip == MediaGroup.TYPE_HOME\n"
-         "                            ? getString(R.string.mobile_feed_all) : section.getTitle(), null, null));\n",
-         "                    chips.add(new FeedStrip.Item(chip, chip == MediaGroup.TYPE_HOME\n"
-         "                            ? \"Home\" : section.getTitle(), null, null)); // MAXTUBE: \"Home\", not \"All\"\n"
-         "                    // MAXTUBE: \"Subs\" right after Home, like the official app (opens Subscriptions)\n"
-         "                    if (chip == MediaGroup.TYPE_HOME && findKnownSection(MediaGroup.TYPE_SUBSCRIPTIONS) != null) {\n"
-         "                        chips.add(new FeedStrip.Item(MediaGroup.TYPE_SUBSCRIPTIONS, \"Subs\", null, null));\n"
-         "                    }\n"),
+        ("    private FeedStrip mStrip;\n",
+         "    private FeedStrip mStrip;\n    private FeedStrip mTabs; // MAXTUBE(home tabs)\n"),
+        ("        mChipRow.setAdapter(mStrip.items());\n",
+         "        mTabs = new FeedStrip(this::onTabPicked, findViewById(R.id.mobile_blur_target)); // MAXTUBE(home tabs)\n"
+         "        mChipRow.setAdapter(mTabs.items());\n"),
+        ("        mStrip.setTrack(mChipTrack);\n", "        mTabs.setTrack(mChipTrack); // MAXTUBE(home tabs)\n"),
+        ("        boolean active = mStrip.mode() == FeedStrip.MODE_CHIPS && !mYouShowing;\n",
+         "        syncTabs(); // MAXTUBE(home tabs)\n        boolean active = mTabs.mode() == FeedStrip.MODE_CHIPS && !mYouShowing;\n"),
         ("    private void loadHomeChips() {\n        if (mHomeChips == null) {\n",
          "    private void loadHomeChips() {\n"
          "        mHomeChips = new ArrayList<>(); // MAXTUBE: no chips with channel names on Home (official look)\n"
-         "        if (mHomeChips.isEmpty()) {\n"
-         "            return;\n"
-         "        }\n"
+         "        if (mHomeChips.isEmpty()) {\n            return;\n        }\n"
          "        if (mHomeChips == null) {\n"),
+        ("    /** Which strip the current section shows: chips on Home and its topics, avatars on Subscriptions. */\n",
+         HOME_TABS_METHODS.lstrip("\n")),
     ]
-    if not path.is_file():
-        warn("home tabs: MobileBrowseActivity not found; Home chips unchanged")
-        return
-    t = rd(path)
-    nl = "\r\n" if "\r\n" in t else "\n"
     edits = [(o.replace("\n", nl), n.replace("\n", nl)) for o, n in edits]
-    if any(t.count(o) != 1 for o, _ in edits):
+    ls, le = loop_start.replace("\n", nl), loop_end
+    bad = [o[:60] for o, _ in edits if t.count(o) != 1]
+    if bad or t.count(ls) != 1 or t.count(le) != 1 or t.index(ls) > t.index(le):
         warn("home tabs: MeeTube's Home chip code changed; Home chips unchanged")
+        return
+    f_old = "    int mode() {\n".replace("\n", fnl)
+    if f.count(f_old) != 1 or "mItems.mList" not in f:
+        warn("home tabs: FeedStrip changed; Home chips unchanged")
         return
     for o, n in edits:
         t = t.replace(o, n)
+    i, j = t.index(ls), t.index(le)
+    t = t[:i] + ("            long selected = mCurrentSectionId;" + nl
+                 + "            chips.addAll(maxtubeHomeTabs()); // MAXTUBE(home tabs)" + nl) + t[j:]
+    f = f.replace(f_old, ("    /** MAXTUBE(home tabs): the items shown now; the top row mirrors Home's chips. */\n"
+                          "    List<Item> list() {\n        return new ArrayList<>(mItems.mList);\n    }\n\n"
+                          "    int mode() {\n").replace("\n", fnl))
     wr(path, t)
+    wr(strip, f)
 
 
 def patch_theme(root):
