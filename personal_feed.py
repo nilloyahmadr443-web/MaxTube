@@ -6,9 +6,9 @@ then sees songs YouTube never suggests to him. Here, for a signed-in account:
  - Home, when YouTube's own Home is empty, is built from the account's watch history: YouTube's "up next"
    suggestions (asked with the account) for the videos watched last, mixed together, already-watched ones left out.
    Only when that gives nothing do the popular topic feeds come back.
- - Music (signed in) never shows the country's popular music page: the songs on YouTube's own Home for the
-   account, then YouTube's "up next" after the songs it played last / those Home songs. With no songs at all, the
-   account's own Home suggestions. Signed out, MeeTube's music page as before.
+ - Music (signed in) holds only songs: liked songs (not other liked videos), the songs on YouTube's own Home for
+   the account, and YouTube's "up next" songs after the songs / videos it played last. The country's popular music
+   page only when no song turns up at all; signed out, MeeTube's music page as before.
  - Home, when neither YouTube's Home nor the history gives anything: the account's subscriptions feed.
  - Live (signed in): the live streams on the account's Home and in its subscriptions; YouTube's live page only
    when there are none.
@@ -118,18 +118,19 @@ MUSIC_OLD = """    fun getMusic(): Pair<List<MediaGroup?>?, String?>? {
 """
 
 MUSIC_NEW = """    fun getMusic(): Pair<List<MediaGroup?>?, String?>? {
-        // MAXTUBE(personal feed, owner 2026-12-11): signed in, the Music tab holds only what YouTube suggests to
-        // this account - never the country's popular music page (songs YouTube never offers the owner).
+        // MAXTUBE(personal feed, owner 2026-12-11): signed in, the Music tab holds only songs YouTube suggests to this
+        // account (never ordinary videos, never the country's popular music page while the account has songs).
         if (YouTubeSignInService.instance().isSigned) {
-            return maxtubePersonalMusic() ?: maxtubePersonalRows(MediaGroup.TYPE_MUSIC, false)
+            maxtubePersonalMusic()?.let { return it }
         }
         return getBrowseRowsTV(BrowseApiHelper::getMusicQuery, MediaGroup.TYPE_MUSIC)
     }
 
     /**
-     * MAXTUBE(personal feed): the account's music - the songs on YouTube's own Home for this account, then
-     * YouTube's "up next" (asked with the account) after the songs it played last and after those Home songs,
-     * mixed in turn, already-played ones left out. Null when none of that exists.
+     * MAXTUBE(personal feed): the account's songs. Seeds: the songs it played, the songs on YouTube's own Home for
+     * it, and the videos it watched last. YouTube's "up next" (asked with the account) after each seed, songs only
+     * (a song is what YouTube marks with the music icon), mixed in turn, already-played ones left out; when that
+     * gives few, one more round after the songs found. Null when no song turns up at all.
      */
     private fun maxtubePersonalMusic(): HomeRows? {
         try {
@@ -139,24 +140,34 @@ MUSIC_NEW = """    fun getMusic(): Pair<List<MediaGroup?>?, String?>? {
             val homeSongs = getBrowseRowsTV(BrowseApiHelper::getHomeQuery, MediaGroup.TYPE_HOME)?.first.orEmpty()
                 .filterNotNull().flatMap { it.mediaItems?.filterNotNull() ?: emptyList() }
                 .filter { it.videoId != null && !it.isShorts && !it.isLive && it.isMusic }
-            val seeds = (watched.filter { it.isMusic } + homeSongs)
+            val songSeeds = (watched.filter { it.isMusic } + homeSongs)
                 .distinctBy { it.videoId }.distinctBy { it.channelId ?: it.videoId }.take(MAXTUBE_MUSIC_SEEDS)
-            val upNext = AnonymousHome.fetchAll(seeds.map { seed ->
-                {
-                    val next = WatchNextServiceWrapper.getMetadata(seed.videoId)?.suggestions?.filterNotNull()
-                        ?.flatMap { it.mediaItems?.filterNotNull() ?: emptyList() }
-                        ?.filter { it.videoId != null && !it.isShorts && !it.isLive && it.videoId !in seen } ?: emptyList()
-                    val songs = next.filter { it.isMusic }
-                    if (songs.size >= MAXTUBE_MIN_ITEMS) songs else next
-                }
-            }).map { it.getOrNull() ?: emptyList() }
-            val lists = listOf(homeSongs.filter { it.videoId !in seen }) + upNext
+            val videoSeeds = watched.filter { !it.isMusic }
+                .distinctBy { it.channelId ?: it.videoId }.take(MAXTUBE_MUSIC_SEEDS)
+            val songsAfter = { seeds: List<MediaItem> ->
+                AnonymousHome.fetchAll(seeds.map { seed ->
+                    {
+                        WatchNextServiceWrapper.getMetadata(seed.videoId)?.suggestions?.filterNotNull()
+                            ?.flatMap { it.mediaItems?.filterNotNull() ?: emptyList() }
+                            ?.filter { it.videoId != null && it.isMusic && !it.isShorts && !it.isLive && it.videoId !in seen }
+                            ?: emptyList()
+                    }
+                }).map { it.getOrNull() ?: emptyList() }
+            }
             val mixed = LinkedHashMap<String, MediaItem>()
-            val longest = lists.maxOfOrNull { it.size } ?: 0
-            for (i in 0 until longest) {
-                for (list in lists) {
-                    list.getOrNull(i)?.let { if (!mixed.containsKey(it.videoId)) mixed[it.videoId] = it }
+            val mix = { lists: List<List<MediaItem>> ->
+                val longest = lists.maxOfOrNull { it.size } ?: 0
+                for (i in 0 until longest) {
+                    for (list in lists) {
+                        list.getOrNull(i)?.let { if (!mixed.containsKey(it.videoId)) mixed[it.videoId] = it }
+                    }
                 }
+            }
+            mix(listOf(homeSongs.filter { it.videoId !in seen }) + songsAfter(songSeeds + videoSeeds))
+            if (mixed.isNotEmpty() && mixed.size < MAXTUBE_MUSIC_FEW) {
+                val more = mixed.values.filter { it.videoId !in songSeeds.map { s -> s.videoId } }
+                    .distinctBy { it.channelId ?: it.videoId }.take(MAXTUBE_MUSIC_SEEDS)
+                mix(songsAfter(more))
             }
             if (mixed.isEmpty()) {
                 return null
@@ -166,6 +177,23 @@ MUSIC_NEW = """    fun getMusic(): Pair<List<MediaGroup?>?, String?>? {
             android.util.Log.w("MaxTube", "personal music: $e")
             return null
         }
+    }
+"""
+
+LIKED_OLD = """    fun getLikedMusic(): MediaGroup? {
+        return getLikedMusicTV() ?: getLikedMusicWeb()
+    }
+"""
+
+LIKED_NEW = """    fun getLikedMusic(): MediaGroup? {
+        val liked = getLikedMusicTV() ?: getLikedMusicWeb()
+        if (!YouTubeSignInService.instance().isSigned) {
+            return liked
+        }
+        // MAXTUBE(personal feed, owner 2026-12-11): the Music tab's first row - only the liked SONGS (YouTube puts
+        // other liked videos in it too, and they made the Music tab look like Home)
+        val songs = liked?.mediaItems?.filterNotNull()?.filter { it.isMusic && !it.isShorts } ?: return null
+        return if (songs.isEmpty()) null else MaxtubeFeedRow(MediaGroup.TYPE_MUSIC, songs)
     }
 """
 
@@ -287,6 +315,7 @@ internal class MaxtubeFeedRow(private val rowType: Int, private val rowItems: Li
 
 private const val MAXTUBE_HOME_SEEDS = 6
 private const val MAXTUBE_MUSIC_SEEDS = 6
+private const val MAXTUBE_MUSIC_FEW = 40
 private const val MAXTUBE_MIN_ITEMS = 8
 private const val MAXTUBE_MAX_ITEMS = 150
 private const val MAXTUBE_SHORTS_SEEDS = 3
@@ -302,7 +331,7 @@ def apply(root, rd, wr, warn):
     t = rd(path)
     nl = "\r\n" if "\r\n" in t else "\n"
     edits = [(IMPORT_OLD, IMPORT_NEW), (HOME_OLD, HOME_NEW), (MUSIC_OLD, MUSIC_NEW), (SHORTS_OLD, SHORTS_NEW),
-             (SHORTS1_OLD, SHORTS1_NEW), (LIVE_OLD, LIVE_NEW)]
+             (SHORTS1_OLD, SHORTS1_NEW), (LIVE_OLD, LIVE_NEW), (LIKED_OLD, LIKED_NEW)]
     edits = [(o.replace("\n", nl), n.replace("\n", nl)) for o, n in edits]
     bad = [o.strip()[:50] for o, _ in edits if t.count(o) != 1]
     if bad or "internal typealias HomeRows" not in t or "object AnonymousHome" not in t:
