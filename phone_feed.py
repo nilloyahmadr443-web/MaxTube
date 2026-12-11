@@ -93,9 +93,37 @@ FRAME_NEW = ("        public void onRenderedFirstFrame() {\n"
              "            com.maxtube.web.MaxtubeWeb.firstFrame(); // MAXTUBE: speed report - tap to picture\n"
              "            if (mScrubbing && mScrubSeekAt >= 0) {")
 
+# Learning like YouTube (owner 2026-12-11: "YouTube video দেখলে যেমন নতুন করে algorithm set হতে থাকে")
+VSC = "common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/VideoStateController.java"
+SONGS_OLD = "        if (video == null || mIncognito || (sOwnHistory != null && sOwnHistory.test(video)) || getPlayer() == null"
+SONGS_NEW = ("        // MAXTUBE: songs played in MeeTune reach YouTube's history too, so YouTube learns the account's music\n"
+             "        if (video == null || mIncognito || getPlayer() == null")
+BP = "common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/BrowsePresenter.java"
+FRESH_OLD = "        Long fetchedMs = mSectionFetchTimeMs.get(section.getId());\n"
+FRESH_NEW = (FRESH_OLD + "        // MAXTUBE: a video watched since this feed was fetched -> YouTube has re-ranked it; fetch it again\n"
+             "        if (fetchedMs != null && com.maxtube.web.MaxtubeWeb.watchedSince(fetchedMs)) {\n"
+             "            return false;\n"
+             "        }\n")
+HIST_OLD = """        getTrackingService().updateWatchTime(
+                formatInfo.getVideoId(), positionSec, Helpers.parseFloat(formatInfo.getLengthSeconds()), formatInfo.getEventId(),
+                formatInfo.getVisitorMonitoringData(), formatInfo.getOfParam());
+"""
+HIST_NEW = """        try { // MAXTUBE: speed report - whether watching reaches the account's history (once per video)
+            getTrackingService().updateWatchTime(
+                    formatInfo.getVideoId(), positionSec, Helpers.parseFloat(formatInfo.getLengthSeconds()), formatInfo.getEventId(),
+                    formatInfo.getVisitorMonitoringData(), formatInfo.getOfParam());
+            com.maxtube.web.MaxtubeWeb.history(videoId, true, formatInfo.isAuth());
+        } catch (RuntimeException e) {
+            com.maxtube.web.MaxtubeWeb.history(videoId, false, formatInfo.isAuth());
+            throw e;
+        }
+"""
+
 
 def apply_extra(root, rd, wr, warn):
-    for path, pairs in ((YCS, [(ROUND_OLD, ROUND_NEW), (ROUND_OLD.replace("\r\n", "\n"), ROUND_NEW.replace("\r\n", "\n"))]),
+    for path, pairs in ((VSC, [(SONGS_OLD, SONGS_NEW)]), (BP, [(FRESH_OLD, FRESH_NEW)]),
+                        (PLAY, [(HIST_OLD, HIST_NEW), (HIST_OLD.replace("\n", "\r\n"), HIST_NEW.replace("\n", "\r\n"))]),
+                        (YCS, [(ROUND_OLD, ROUND_NEW), (ROUND_OLD.replace("\r\n", "\n"), ROUND_NEW.replace("\r\n", "\n"))]),
                         (MPA, [(FRAME_OLD, FRAME_NEW), (FRAME_OLD.replace("\n", "\r\n"), FRAME_NEW.replace("\n", "\r\n"))])):
         f = root / path
         s = rd(f) if f.is_file() else ""

@@ -82,6 +82,18 @@ object MaxtubeWeb {
         report("frame", now - at, 1)
     }
 
+    /** A video played (its picture came) after [ms]: the feeds fetched before it are out of date. */
+    @JvmStatic
+    fun watchedSince(ms: Long): Boolean = frameAt > ms
+
+    private val histDone = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    /** Speed report: did watching reach the account's history (first time per video only). */
+    @JvmStatic
+    fun history(videoId: String?, ok: Boolean, auth: Boolean) {
+        if (videoId != null && histDone.add(videoId)) report("hist", 0, if (ok) 1 else 0, if (auth) "auth" else "anon")
+    }
+
     // ---- New on refresh (owner 2026-12-11: "একি ভিডিও বারবার সামনে আনে"): what Home / Music / Live showed in the
     // last 30 minutes is not shown again by the next load of that feed (YouTube's own first page repeats a lot);
     // pages are read on until enough new ones are there. The Shorts walk's Home loads (forShorts) count nothing.
