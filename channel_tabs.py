@@ -391,8 +391,13 @@ PRES = r'''    /** MAXTUBE(sort chips): Latest / Popular / Oldest straight from 
         LoadingManager.showLoading(getContext(), true);
         boolean[] sorted = {false};
         String[] names = {"latest", "popular", "oldest"};
+        String loaded = mChannelId != null && mChannelId.startsWith("UC") && !mChannelId.equals(channelId) ? mChannelId : null;
         mSortAction = (shorts ? getContentService().getChannelShortsSortingOptionsObserve(channelId)
                 : getContentService().getChannelSortingOptionsObserve(channelId))
+                .onErrorReturnItem(new ArrayList<>())
+                .flatMap(items -> loaded == null || (items != null && !items.isEmpty()) ? Observable.just(items)
+                        : (shorts ? getContentService().getChannelShortsSortingOptionsObserve(loaded) // MAXTUBE(sort fix): the page's own channel
+                        : getContentService().getChannelSortingOptionsObserve(loaded)))
                 .flatMap(items -> {
                     if (items == null || items.isEmpty()) {
                         return Observable.<MediaGroup>empty();
@@ -535,6 +540,10 @@ def apply(root, rd, wr, warn):
          "        findViewById(R.id.maxtube_channel_community).setOnClickListener(v -> // MAXTUBE: Community pill\n"
          "                MobileChannelPostsActivity.open(this, sortChannelId(), mTitleView.getText().toString()));\n"
          "\n        mPresenter = ChannelPresenter.instance(this);"),
+        # MAXTUBE(sort fix, owner 2026-12-11): a channel page brought back to the front (REORDER_TO_FRONT skips onCreate)
+        # takes the presenter back, so the Latest / Popular / Oldest result reaches the page on screen.
+        ("resume view", "        if (mPresenter != null) {\n            mPresenter.onViewResumed();",
+         "        if (mPresenter != null) {\n            mPresenter.setView(this); // MAXTUBE(sort fix)\n            mPresenter.onViewResumed();"),
     ]
     LIST_OLD = "com.newtube.mobile.ui.browse.HomeLayout.isVideoList(this, com.newtube.mobile.ui.browse.HomeLayout.PAGE_CHANNELS)"
     if a.count(LIST_OLD) != 2:
@@ -558,6 +567,19 @@ def apply(root, rd, wr, warn):
         warn("channel tabs: ChannelPresenter sort code moved; channel page unchanged")
         return
     p = p.replace(old_p, PRES)
+    # MAXTUBE(sort fix): a channel opened by id (a link, a post) after one opened from a video or short kept that
+    # video as "the channel", so its id - and the Latest / Popular / Oldest sort - stayed the earlier channel's.
+    stale_old = "        mChannelId = channelId;\n\n        if (getView() != null) {\n            getView().clear();\n"
+    stale_new = ("        mChannelId = channelId;\n"
+                 "        if (mChannel != null && mChannel.channelId != null && !channelId.equals(mChannel.channelId)) {\n"
+                 "            mChannel = null; // MAXTUBE(sort fix): another channel than the video's\n        }\n"
+                 "\n        if (getView() != null) {\n            getView().clear();\n")
+    if "\r\n" in p:
+        stale_old, stale_new = stale_old.replace("\n", "\r\n"), stale_new.replace("\n", "\r\n")
+    if p.count(stale_old) != 1 or "import java.util.ArrayList;" not in p:
+        warn("channel tabs: ChannelPresenter.openChannel moved; channel page unchanged")
+        return
+    p = p.replace(stale_old, stale_new)
     m = LAYOUT_OLD.search(l)
     if not m:
         warn("channel tabs: TabLayout not found in the channel layout; channel page unchanged")

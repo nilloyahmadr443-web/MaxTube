@@ -1,0 +1,210 @@
+"""MaxTube: the account's own feed (owner 2026-12-11).
+
+MeeTube fills Home with YouTube's popular topic feeds (Music, Gaming, News, Sports of the country) whenever the
+TV Home answers with no shelves, and its Music tab is always the country's popular music page. A signed-in owner
+then sees songs YouTube never suggests to him. Here, for a signed-in account:
+ - Home, when YouTube's own Home is empty, is built from the account's watch history: YouTube's "up next"
+   suggestions (asked with the account) for the videos watched last, mixed together, already-watched ones left out.
+   Only when that gives nothing do the popular topic feeds come back.
+ - Music is the same, seeded with the songs in the history and kept to music; the popular music page follows only
+   when the account's own list is short.
+ - Shorts (signed in) start from YouTube's shorts sequence after the shorts / videos the account watched last,
+   instead of the same seedless mix every visitor gets.
+"""
+
+BS2 = "MediaServiceCore/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/browse/v2/BrowseService2.kt"
+
+IMPORT_OLD = "import com.liskovsoft.youtubeapi.service.YouTubeSignInService\n"
+IMPORT_NEW = IMPORT_OLD + "import com.liskovsoft.youtubeapi.next.v2.WatchNextServiceWrapper // MAXTUBE(personal feed)\n"
+
+HOME_OLD = """        return AnonymousHome.resolve(
+            { getBrowseRowsTV(BrowseApiHelper::getHomeQuery, MediaGroup.TYPE_HOME) },
+            listOf(BrowseApiHelper::getMusicQuery, BrowseApiHelper::getGamingQuery,
+                BrowseApiHelper::getNewsQuery, BrowseApiHelper::getSportsQuery).map { query ->
+                { getBrowseRowsTV(query, MediaGroup.TYPE_HOME) }
+            }
+        )
+    }
+"""
+
+HOME_NEW = """        // MAXTUBE(personal feed): an empty Home is filled from the account's own history first; the
+        // country's popular topic feeds only when that gives nothing (signed out, or no history).
+        val topics: List<() -> HomeRows?> = listOf(BrowseApiHelper::getMusicQuery, BrowseApiHelper::getGamingQuery,
+            BrowseApiHelper::getNewsQuery, BrowseApiHelper::getSportsQuery).map { query ->
+            { getBrowseRowsTV(query, MediaGroup.TYPE_HOME) }
+        }
+        return AnonymousHome.resolve(
+            { getBrowseRowsTV(BrowseApiHelper::getHomeQuery, MediaGroup.TYPE_HOME) },
+            listOf<() -> HomeRows?>({
+                maxtubePersonalRows(MediaGroup.TYPE_HOME, false)
+                    ?: AnonymousHome.mergeTopicFeeds(AnonymousHome.fetchAll(topics))
+            })
+        )
+    }
+
+    /**
+     * MAXTUBE(personal feed, owner 2026-12-11): the signed-in account's own feed - YouTube's suggestions for the
+     * videos it watched last (asked with the account, so YouTube's own algorithm picks them), mixed in turn,
+     * without videos already watched. [music]: seeded with the songs in the history and kept to music.
+     * Null when signed out, without history, on any failure, or when too little came back.
+     */
+    private fun maxtubePersonalRows(type: Int, music: Boolean): HomeRows? {
+        try {
+            if (!YouTubeSignInService.instance().isSigned) {
+                return null
+            }
+            val watched = getHistory()?.mediaItems?.filterNotNull()
+                ?.filter { it.videoId != null && !it.isShorts && !it.isLive } ?: return null
+            val pool = if (music) watched.filter { it.isMusic } else watched
+            val seeds = pool.distinctBy { it.videoId }.distinctBy { it.channelId ?: it.videoId }
+                .take(if (music) MAXTUBE_MUSIC_SEEDS else MAXTUBE_HOME_SEEDS)
+            if (seeds.isEmpty()) {
+                return null
+            }
+            val seen = watched.mapNotNull { it.videoId }.toHashSet()
+            val lists = AnonymousHome.fetchAll(seeds.map { seed ->
+                {
+                    WatchNextServiceWrapper.getMetadata(seed.videoId)?.suggestions?.filterNotNull()
+                        ?.flatMap { it.mediaItems?.filterNotNull() ?: emptyList() }
+                        ?.filter { it.videoId != null && !it.isShorts && it.videoId !in seen } ?: emptyList()
+                }
+            }).map { it.getOrNull() ?: emptyList() }
+            val mixed = LinkedHashMap<String, MediaItem>()
+            val longest = lists.maxOfOrNull { it.size } ?: 0
+            for (i in 0 until longest) {
+                for (list in lists) {
+                    list.getOrNull(i)?.let { if (!mixed.containsKey(it.videoId)) mixed[it.videoId] = it }
+                }
+            }
+            var items = mixed.values.toList()
+            if (music) {
+                val songs = items.filter { it.isMusic }
+                if (songs.size >= MAXTUBE_MIN_ITEMS) {
+                    items = songs
+                }
+            }
+            if (items.size < MAXTUBE_MIN_ITEMS) {
+                return null
+            }
+            return Pair(listOf(MaxtubeFeedRow(type, items.take(MAXTUBE_MAX_ITEMS))), null)
+        } catch (e: Exception) {
+            android.util.Log.w("MaxTube", "personal feed: $e")
+            return null
+        }
+    }
+"""
+
+MUSIC_OLD = """    fun getMusic(): Pair<List<MediaGroup?>?, String?>? {
+        return getBrowseRowsTV(BrowseApiHelper::getMusicQuery, MediaGroup.TYPE_MUSIC)
+    }
+"""
+
+MUSIC_NEW = """    fun getMusic(): Pair<List<MediaGroup?>?, String?>? {
+        // MAXTUBE(personal feed): the account's own songs first; the country's popular music page only after a
+        // short list (or instead of none).
+        val personal = maxtubePersonalRows(MediaGroup.TYPE_MUSIC, true)
+        if (personal != null && (personal.first?.firstOrNull()?.mediaItems?.size ?: 0) >= MAXTUBE_MUSIC_ENOUGH) {
+            return personal
+        }
+        val topic = getBrowseRowsTV(BrowseApiHelper::getMusicQuery, MediaGroup.TYPE_MUSIC)
+        if (personal == null) {
+            return topic
+        }
+        return Pair(personal.first.orEmpty() + topic?.first.orEmpty(), topic?.second)
+    }
+"""
+
+SHORTS_OLD = """    fun getShorts2(): MediaGroup? {
+        return getShortsWeb()
+    }
+"""
+
+SHORTS_NEW = """    fun getShorts2(): MediaGroup? {
+        return maxtubePersonalShorts() ?: getShortsWeb() // MAXTUBE(personal feed)
+    }
+
+    /**
+     * MAXTUBE(personal feed, owner 2026-12-11): the Shorts tab from the account's own history - YouTube's shorts
+     * sequence after the shorts (else videos) it watched last, mixed in turn, without ones already seen. Scrolling
+     * on continues the first one's sequence. Null when signed out, without history or when too little came back.
+     */
+    private fun maxtubePersonalShorts(): MediaGroup? {
+        try {
+            if (!YouTubeSignInService.instance().isSigned) {
+                return null
+            }
+            val watched = getHistory()?.mediaItems?.filterNotNull()?.filter { it.videoId != null && !it.isLive }
+                ?: return null
+            val seeds = (watched.filter { it.isShorts } + watched.filter { !it.isShorts })
+                .distinctBy { it.videoId }.distinctBy { it.channelId ?: it.videoId }.take(MAXTUBE_SHORTS_SEEDS)
+            if (seeds.isEmpty()) {
+                return null
+            }
+            val groups = AnonymousHome.fetchAll(seeds.map { seed ->
+                { continueShortsWeb(BrowseApiHelper.getReelSequenceParams(seed.videoId)) }
+            }).mapNotNull { it.getOrNull() }.filter { !it.mediaItems.isNullOrEmpty() }
+            val first = groups.firstOrNull() ?: return null
+            val seen = watched.mapNotNull { it.videoId }.toHashSet()
+            val lists = groups.map { group -> group.mediaItems?.filterNotNull()?.filter { it.videoId != null } ?: emptyList() }
+            val mixed = LinkedHashMap<String, MediaItem>()
+            val longest = lists.maxOfOrNull { it.size } ?: 0
+            for (i in 0 until longest) {
+                for (list in lists) {
+                    list.getOrNull(i)?.let { if (it.videoId !in seen && !mixed.containsKey(it.videoId)) mixed[it.videoId] = it }
+                }
+            }
+            if (mixed.size < MAXTUBE_MIN_SHORTS) {
+                return null
+            }
+            val items = first.mediaItems ?: return null
+            items.clear()
+            items.addAll(mixed.values)
+            return first
+        } catch (e: Exception) {
+            android.util.Log.w("MaxTube", "personal shorts: $e")
+            return null
+        }
+    }
+"""
+
+ROW_CLASS = """
+/** MAXTUBE(personal feed): a ready list of the account's own suggestions; it does not continue. */
+internal class MaxtubeFeedRow(private val rowType: Int, private val rowItems: List<MediaItem>) : MediaGroup {
+    override fun getType(): Int = rowType
+    override fun getMediaItems(): List<MediaItem> = rowItems
+    override fun getTitle(): String? = null
+    override fun getChannelId(): String? = null
+    override fun getParams(): String? = null
+    override fun getReloadPageKey(): String? = null
+    override fun getNextPageKey(): String? = null
+    override fun getChannelUrl(): String? = null
+    override fun isEmpty(): Boolean = rowItems.isEmpty()
+}
+
+private const val MAXTUBE_HOME_SEEDS = 6
+private const val MAXTUBE_MUSIC_SEEDS = 6
+private const val MAXTUBE_MIN_ITEMS = 8
+private const val MAXTUBE_MUSIC_ENOUGH = 30
+private const val MAXTUBE_MAX_ITEMS = 150
+private const val MAXTUBE_SHORTS_SEEDS = 3
+private const val MAXTUBE_MIN_SHORTS = 6
+"""
+
+
+def apply(root, rd, wr, warn):
+    path = root / BS2
+    if not path.is_file():
+        warn("personal feed: BrowseService2.kt not found; Home/Music/Shorts unchanged")
+        return
+    t = rd(path)
+    nl = "\r\n" if "\r\n" in t else "\n"
+    edits = [(IMPORT_OLD, IMPORT_NEW), (HOME_OLD, HOME_NEW), (MUSIC_OLD, MUSIC_NEW), (SHORTS_OLD, SHORTS_NEW)]
+    edits = [(o.replace("\n", nl), n.replace("\n", nl)) for o, n in edits]
+    bad = [o.strip()[:50] for o, _ in edits if t.count(o) != 1]
+    if bad or "internal typealias HomeRows" not in t or "object AnonymousHome" not in t:
+        warn("personal feed: MeeTube's Home/Music code changed (" + "; ".join(bad) + "); Home/Music/Shorts unchanged")
+        return
+    for o, n in edits:
+        t = t.replace(o, n)
+    t = t.rstrip("\r\n") + nl + ROW_CLASS.replace("\n", nl)
+    wr(path, t)
