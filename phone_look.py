@@ -283,7 +283,196 @@ def apply_notify(root, rd, wr, warn):
         wr(f, t)
 
 
+CARD_EDITS = [
+    # the channel picture under the title (YouTube 2026), 12dp in from the edge
+    ("""            android:id="@+id/video_avatar"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="4dp"
+            android:layout_marginTop="12dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:visibility="gone"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/video_thumbnail_frame" />""",
+     """            android:id="@+id/video_avatar"
+            android:layout_width="36dp"
+            android:layout_height="36dp"
+            android:layout_marginStart="12dp"
+            android:layout_marginTop="10dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:visibility="gone"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@+id/video_title" />"""),
+    # the title first, across the whole card
+    ("""            android:layout_marginStart="12dp"
+            android:layout_marginTop="10dp"
+            android:layout_marginEnd="4dp"
+            android:ellipsize="end"
+            android:fontFamily="?attr/appFontMedium"
+            android:lineSpacingExtra="2sp"
+            android:maxLines="2"
+            android:textColor="@color/mobile_color_on_surface"
+            android:textSize="16sp"
+            app:layout_constraintEnd_toStartOf="@+id/video_overflow"
+            app:layout_constraintStart_toEndOf="@id/video_avatar"
+            app:layout_constraintTop_toBottomOf="@id/video_thumbnail_frame"
+            app:layout_goneMarginStart="4dp\"""",
+     """            android:layout_marginStart="12dp"
+            android:layout_marginTop="12dp"
+            android:layout_marginEnd="12dp"
+            android:ellipsize="end"
+            android:fontFamily="?attr/appFontMedium"
+            android:lineSpacingExtra="2sp"
+            android:maxLines="2"
+            android:textColor="@color/mobile_color_on_surface"
+            android:textSize="16sp"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/video_thumbnail_frame\""""),
+    # ⋮ level with the channel line
+    ("""            android:layout_marginTop="4dp"
+            android:background="@drawable/ripple_round"
+            android:contentDescription="@string/mobile_player_more"
+            android:padding="8dp"
+            android:src="@drawable/ic_mobile_more_vert"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/video_thumbnail_frame" />""",
+     """            android:layout_marginEnd="4dp"
+            android:background="@drawable/ripple_round"
+            android:contentDescription="@string/mobile_player_more"
+            android:padding="8dp"
+            android:src="@drawable/ic_mobile_more_vert"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintTop_toTopOf="@+id/video_meta"
+            app:layout_constraintBottom_toBottomOf="@+id/video_meta" />"""),
+    # channel on the first line, views and age on the second, beside the picture
+    ("""            android:layout_marginStart="12dp"
+            android:layout_marginTop="3dp"
+            android:layout_marginEnd="4dp"
+            android:layout_marginBottom="10dp"
+            android:ellipsize="end"
+            android:maxLines="1\"""",
+     """            android:layout_marginStart="10dp"
+            android:layout_marginTop="10dp"
+            android:layout_marginEnd="4dp"
+            android:layout_marginBottom="14dp"
+            android:ellipsize="end"
+            android:lineSpacingExtra="2sp"
+            android:maxLines="2\""""),
+    ("""            app:layout_constraintTop_toBottomOf="@id/video_title"
+            app:layout_goneMarginStart="4dp"
+            tools:text="Channel name""",
+     """            app:layout_constraintTop_toBottomOf="@id/video_title"
+            app:layout_goneMarginStart="12dp"
+            tools:text="Channel name"""),
+]
+
+TWO_LINE = r"""
+        /** MAXTUBE(official look): the channel on the first line, views and age under it (YouTube 2026). */
+        private void maxtubeTwoLineMeta() {
+            CharSequence text = mMeta.getText();
+            int name = channelNameLength();
+            if (text == null || name <= 0 || name >= text.length()) {
+                return;
+            }
+            String rest = text.subSequence(name, text.length()).toString();
+            String tail = rest.replaceFirst("^\\s*[·•]\\s*", "");
+            if (tail.length() == rest.length() || tail.isEmpty()) {
+                return;
+            }
+            mMeta.setText(new android.text.SpannableStringBuilder(text.subSequence(0, name)).append('\n').append(tail));
+        }
+
+        /** Length of the channel name that leads the meta line, or 0 when it doesn't lead it. */"""
+
+
+def apply_official(root, rd, wr, warn):
+    """Owner 2026-12-11 (screen recording, official app beside MaxTube): the official look by default."""
+    base = root / "mobile/src/stmobile"
+    j = base / "java/com/newtube/mobile"
+    simple = [
+        # flat top bar with Search, square cards, the bottom bar docked flat (MeeTube's YouTube mode)
+        (j / "ui/common/YouTubeMode.java", '                .getBoolean("on", false);', '                .getBoolean("on", true); // MAXTUBE: on by default'),
+        # icons only in the bottom bar
+        (j / "ui/browse/NavTabs.java", "        return prefs(context).getBoolean(KEY_LABELS, true);",
+         "        return prefs(context).getBoolean(KEY_LABELS, false); // MAXTUBE: icons only, as YouTube"),
+        # the card in the middle plays silently (on Wi-Fi: no one's data spent unasked)
+        (j / "ui/browse/HomePreview.java", '        return prefs(context).getInt("home_autoplay", OFF);',
+         '        return prefs(context).getInt("home_autoplay", WIFI); // MAXTUBE: as YouTube, on Wi-Fi'),
+    ]
+    for f, old, new in simple:
+        t = rd(f) if f.is_file() else ""
+        t = _edit(t, [(old, new)], warn, f"official look: {f.name} changed; that part keeps MeeTube's default")
+        if t:
+            wr(f, t)
+
+    track = j / "ui/common/GlassChipTrack.java"
+    t = _edit(rd(track) if track.is_file() else "", [
+        ("                chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);",
+         "                chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16); // MAXTUBE: as YouTube's tabs"),
+        ("                        i == on ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL));",
+         "                        android.graphics.Typeface.NORMAL)); // MAXTUBE: the pill marks the pick"),
+        ("""                if (mSelected >= 0) { // the line under the pick, its text's width
+                    float inset = CHIP_PAD * mDp;
+                    float line = 3 * mDp;
+                    float y = (getHeight() + CHIP_H * mDp) / 2f - line;
+                    mPaint.setStyle(Paint.Style.FILL);
+                    mPaint.setColor(mUnderline);
+                    mRect.set(mLeft.getValue() + inset, y, mRight.getValue() - inset, y + line);
+                    canvas.drawRoundRect(mRect, line / 2f, line / 2f, mPaint);
+                }""",
+         """                if (mSelected >= 0) { // MAXTUBE: a soft accent pill behind the pick, as YouTube 2026
+                    float h = CHIP_H * mDp * 0.86f;
+                    float y = (getHeight() - h) / 2f;
+                    mPaint.setStyle(Paint.Style.FILL);
+                    mPaint.setColor((mUnderline & 0x00FFFFFF) | (mLightTheme ? 0x26000000 : 0x47000000));
+                    mRect.set(mLeft.getValue(), y, mRight.getValue(), y + h);
+                    canvas.drawRoundRect(mRect, h / 2f, h / 2f, mPaint);
+                }"""),
+    ], warn, "official look: the tab row changed; it keeps the line under the pick")
+    if t:
+        wr(track, t)
+
+    card = base / "res/layout/item_video_card.xml"
+    t = _edit(rd(card) if card.is_file() else "", CARD_EDITS, warn,
+              "official look: the video card changed; it keeps MeeTube's layout")
+    adapter = j / "ui/browse/VideoCardAdapter.java"
+    a = rd(adapter) if adapter.is_file() else ""
+    meta_set = "            mMeta.setText(meta == null || meta.length() == 0 ? video.getAuthor() : meta);\n"
+    if t and a.count(meta_set) == 2:
+        a = a.replace(meta_set, meta_set + "            maxtubeTwoLineMeta();\n")
+        a = _edit(a, [
+            ("\n        /** Length of the channel name that leads the meta line, or 0 when it doesn't lead it. */", TWO_LINE),
+            ("            int left = !shortCard ? edge : column == 0 ? edge : inner;\n"
+             "            int right = !shortCard ? edge : column == 1 ? edge : inner; // 2: in a sideways strip\n",
+             "            // MAXTUBE(official look): on a phone the pictures run edge to edge, as YouTube's\n"
+             "            int side = com.newtube.mobile.ui.common.YouTubeMode.isOn(itemView.getContext())\n"
+             "                    && mThumbnailFrame.getLayoutParams().width == 0\n"
+             "                    && itemView.getResources().getConfiguration().screenWidthDp < 600 ? 0 : edge;\n"
+             "            int left = !shortCard ? side : column == 0 ? edge : inner;\n"
+             "            int right = !shortCard ? side : column == 1 ? edge : inner; // 2: in a sideways strip\n"),
+        ], warn, "official look: the card adapter changed; it keeps MeeTube's layout")
+        if a:
+            wr(card, t)
+            wr(adapter, a)
+    elif t:
+        warn("official look: the card adapter changed; it keeps MeeTube's layout")
+
+    browse = j / "ui/browse/MobileBrowseActivity.java"
+    b = _edit(rd(browse), [
+        ("    private void setUpYouTubeTopBar() {\n",
+         "    private void setUpYouTubeTopBar() {\n"
+         "        if (getResources().getConfiguration().screenWidthDp < 600) { // MAXTUBE: edge-to-edge pictures\n"
+         "            View grid = findViewById(R.id.mobile_content_grid);\n"
+         "            grid.setPadding(0, grid.getPaddingTop(), 0, grid.getPaddingBottom());\n"
+         "        }\n"),
+    ], warn, "official look: Home's top bar changed; the grid keeps its side gaps")
+    if b:
+        wr(browse, b)
+
+
 def apply(root, rd, wr, warn):
     apply_launch_line(root, rd, wr, warn)
     apply_refresh(root, rd, wr, warn)
     apply_notify(root, rd, wr, warn)
+    apply_official(root, rd, wr, warn)
