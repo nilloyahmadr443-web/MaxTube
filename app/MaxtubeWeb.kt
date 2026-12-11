@@ -69,8 +69,92 @@ object MaxtubeWeb {
 
     /** A video is being opened now. */
     @JvmStatic
-    fun playing() {
+    fun playing(videoId: String?) {
         playAt = System.currentTimeMillis()
+        if (videoId != null) opened(videoId)
+    }
+
+    // ---- Variety (owner 2026-12-11: "এক ভিডিও বার বার সামনে দেয়"). Kept on the phone only (app cache folder):
+    // the videos opened in MaxTube (left out of the feeds for a few days; songs only moved down, since songs are
+    // played again) and how often a video sat at the top of Home without being opened (moved down after twice).
+    private const val DAY = 24 * 60 * 60 * 1000L
+    private const val WATCHED_DAYS = 7
+    private const val SONG_DAYS = 2
+    private const val TOP = 10
+    private val memLock = Any()
+    private val watched = LinkedHashMap<String, Long>()
+    private val shownTop = LinkedHashMap<String, Int>()
+    private var memLoaded = false
+
+    private fun memFile(): java.io.File? = System.getProperty("java.io.tmpdir")?.let { java.io.File(it, "maxtube-seen.txt") }
+
+    private fun loadMem() {
+        if (memLoaded) return
+        memLoaded = true
+        try {
+            val now = System.currentTimeMillis()
+            memFile()?.takeIf { it.isFile }?.readLines()?.forEach { line ->
+                val p = line.split(' ')
+                if (p.size == 3 && p[0] == "w") p[2].toLongOrNull()?.let { if (now - it < WATCHED_DAYS * DAY) watched[p[1]] = it }
+                if (p.size == 3 && p[0] == "s") p[2].toIntOrNull()?.let { shownTop[p[1]] = it }
+            }
+        } catch (e: Throwable) {
+        }
+    }
+
+    private fun saveMem() {
+        while (watched.size > 800) watched.remove(watched.keys.first())
+        while (shownTop.size > 400) shownTop.remove(shownTop.keys.first())
+        val text = StringBuilder()
+        watched.forEach { (id, at) -> text.append("w ").append(id).append(' ').append(at).append('\n') }
+        shownTop.forEach { (id, n) -> text.append("s ").append(id).append(' ').append(n).append('\n') }
+        val file = memFile() ?: return
+        Thread({
+            try {
+                val tmp = java.io.File(file.path + ".tmp")
+                tmp.writeText(text.toString())
+                tmp.renameTo(file)
+            } catch (e: Throwable) {
+            }
+        }, "maxtube-seen").apply { isDaemon = true }.start()
+    }
+
+    private fun opened(videoId: String) {
+        synchronized(memLock) {
+            loadMem()
+            watched.remove(videoId)
+            watched[videoId] = System.currentTimeMillis()
+            shownTop.remove(videoId)
+            saveMem()
+        }
+    }
+
+    /** Leaves out (videos) or moves to the end (songs) what was opened lately. Keeps the list when too little would stay. */
+    private fun fresh(items: List<MaxtubeWebItem>, music: Boolean): List<MaxtubeWebItem> = synchronized(memLock) {
+        loadMem()
+        val now = System.currentTimeMillis()
+        val days = if (music) SONG_DAYS else WATCHED_DAYS
+        val (old, rest) = items.partition { at -> watched[at.vid]?.let { now - it < days * DAY } == true }
+        when {
+            old.isEmpty() -> items
+            music -> rest + old
+            rest.size >= 4 -> rest
+            else -> items
+        }
+    }
+
+    /** Home: what already sat at the top twice without being opened goes further down; counts this top. */
+    private fun rotateTop(items: List<MaxtubeWebItem>): List<MaxtubeWebItem> = synchronized(memLock) {
+        loadMem()
+        val head = items.take(TOP)
+        val stale = head.filter { (shownTop[it.vid] ?: 0) >= 2 }.toSet()
+        val out = if (stale.isEmpty() || items.size <= TOP) items else {
+            val keep = items.filter { it !in stale }
+            keep.take(TOP * 2) + stale + keep.drop(TOP * 2)
+        }
+        out.take(TOP).forEach { shownTop[it.vid] = (shownTop.remove(it.vid) ?: 0) + 1 }
+        saveMem()
+        out
     }
 
     /** Waits (at most [PLAY_QUIET_MS] at a time, 20 s in all) while a video is being opened. */
@@ -153,8 +237,11 @@ object MaxtubeWeb {
         } ?: return null
         // The account's Shorts shelf of the same Home: shown as Home's Shorts shelf and the start of the Shorts tab
         val seen = HashSet<String>()
-        val picks = shorts.filter { seen.add(it.vid) }
-        return if (picks.isEmpty()) listOf(row) else listOf(row, MaxtubeWebRow(type, picks, null, false, seen))
+        val picks = fresh(shorts.filter { seen.add(it.vid) }, false)
+        val home = (row as? MaxtubeWebRow)?.let { r ->
+            MaxtubeWebRow(r.type, rotateTop(r.mediaItems.filterIsInstance<MaxtubeWebItem>()), r.nextPageKey, r.music, r.seen)
+        } ?: row
+        return if (picks.isEmpty()) listOf(home) else listOf(home, MaxtubeWebRow(type, picks, null, false, seen))
     }
 
     @Volatile
@@ -179,13 +266,22 @@ object MaxtubeWeb {
         val token = r.nextPageKey ?: return null
         val t0 = System.currentTimeMillis()
         return try {
-            val page = Page()
-            walk(browse(JSONObject().put("continuation", token)), page, r.music)
+            // A page that only repeats what was shown is skipped (up to 3), so scrolling never stops on repeats
             val seen = r.seen
-            val got = page.items.size
-            val items = page.items.filter { seen.add(it.vid) }
-            report("more${r.type}", System.currentTimeMillis() - t0, items.size, "got$got next=${page.token != null}")
-            MaxtubeWebRow(r.type, items, page.token, r.music, seen)
+            var next: String? = token
+            var items: List<MaxtubeWebItem> = emptyList()
+            var got = 0
+            var tries = 0
+            while (next != null && items.isEmpty() && tries < 3) {
+                val page = Page()
+                walk(browse(JSONObject().put("continuation", next)), page, r.music)
+                got += page.items.size
+                items = fresh(page.items.filter { seen.add(it.vid) }, r.music)
+                next = page.token
+                tries++
+            }
+            report("more${r.type}", System.currentTimeMillis() - t0, items.size, "got$got t$tries next=${next != null}")
+            MaxtubeWebRow(r.type, items, next, r.music, seen)
         } catch (e: Throwable) {
             android.util.Log.w(TAG, "web more: ${e.javaClass.simpleName}")
             report("more${r.type}", System.currentTimeMillis() - t0, 0, e.javaClass.simpleName)
@@ -237,7 +333,7 @@ object MaxtubeWeb {
             }
             shortsOut?.addAll(page.shorts)
             val seen = HashSet<String>()
-            val items = page.items.filter { seen.add(it.vid) }
+            val items = fresh(page.items.filter { seen.add(it.vid) }, music)
             android.util.Log.d(TAG, "web feed type=$type music=$music items=${items.size} pages=$pages more=${page.token != null}")
             report("feed$type", System.currentTimeMillis() - t0, items.size, "p$pages s${page.shorts.size} next=${page.token != null}")
             if (items.isEmpty()) null else MaxtubeWebRow(type, items, page.token, music, seen)

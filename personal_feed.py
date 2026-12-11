@@ -74,8 +74,10 @@ HOME_NEW = """        // MAXTUBE(personal feed): an empty Home is filled from th
             val watched = getHistory()?.mediaItems?.filterNotNull()
                 ?.filter { it.videoId != null && !it.isShorts && !it.isLive } ?: return null
             val pool = if (music) watched.filter { it.isMusic } else watched
-            val seeds = pool.distinctBy { it.videoId }.distinctBy { it.channelId ?: it.videoId }
-                .take(if (music) MAXTUBE_MUSIC_SEEDS else MAXTUBE_HOME_SEEDS)
+            // the newest half of the seeds stays; the rest changes each time from the 15 before them (variety)
+            val all = pool.distinctBy { it.videoId }.distinctBy { it.channelId ?: it.videoId }
+            val n = if (music) MAXTUBE_MUSIC_SEEDS else MAXTUBE_HOME_SEEDS
+            val seeds = all.take(n / 2) + all.drop(n / 2).take(15).shuffled().take(n - n / 2)
             if (seeds.isEmpty()) {
                 return null
             }

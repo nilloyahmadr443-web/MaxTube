@@ -63,7 +63,7 @@ PLAY_OLD = """        VideoInfo videoInfo = getVideoInfoService().getVideoInfo(v
 PLAY_NEW = """        // MAXTUBE(owner 2026-12-11: "video play load হয় অনেক"): background feed fetches wait while a video opens,
         // and the speed report records how long opening took (time only, no video id)
         boolean maxtubeOpen = role != VideoInfoService.WalkRole.SPECULATIVE;
-        if (maxtubeOpen) com.maxtube.web.MaxtubeWeb.playing();
+        if (maxtubeOpen) com.maxtube.web.MaxtubeWeb.playing(videoId);
         long maxtubeT0 = System.currentTimeMillis();
         VideoInfo videoInfo = getVideoInfoService().getVideoInfo(videoId, clickTrackingParams,
                 flight != null ? flight::isCanceled : null, role);
