@@ -380,6 +380,45 @@ def patch_you_support(root):
     wr(path, rd(path).replace(old, "        // MAXTUBE: no Support pill on the You page (owner 2026-12-10)\n"))
 
 
+def patch_home_tabs(root):
+    """Home's top chips like the official YouTube app (owner 2026-12-11): Home, Subs, Music, Live, then the other
+    topics - no chips with the names of channels the account watched (MeeTube issue #79's personal chips)."""
+    path = root / "mobile/src/stmobile/java/com/newtube/mobile/ui/browse/MobileBrowseActivity.java"
+    edits = [
+        ("    private static final int[] HOME_CHIPS = {MediaGroup.TYPE_HOME, MediaGroup.TYPE_MUSIC,\n"
+         "            MediaGroup.TYPE_GAMING, MediaGroup.TYPE_NEWS, MediaGroup.TYPE_SPORTS, MediaGroup.TYPE_LIVE};\n",
+         "    private static final int[] HOME_CHIPS = {MediaGroup.TYPE_HOME, MediaGroup.TYPE_MUSIC, // MAXTUBE: official order\n"
+         "            MediaGroup.TYPE_LIVE, MediaGroup.TYPE_GAMING, MediaGroup.TYPE_NEWS, MediaGroup.TYPE_SPORTS};\n"),
+        ("                    chips.add(new FeedStrip.Item(chip, chip == MediaGroup.TYPE_HOME\n"
+         "                            ? getString(R.string.mobile_feed_all) : section.getTitle(), null, null));\n",
+         "                    chips.add(new FeedStrip.Item(chip, chip == MediaGroup.TYPE_HOME\n"
+         "                            ? \"Home\" : section.getTitle(), null, null)); // MAXTUBE: \"Home\", not \"All\"\n"
+         "                    // MAXTUBE: \"Subs\" right after Home, like the official app (opens Subscriptions)\n"
+         "                    if (chip == MediaGroup.TYPE_HOME && findKnownSection(MediaGroup.TYPE_SUBSCRIPTIONS) != null) {\n"
+         "                        chips.add(new FeedStrip.Item(MediaGroup.TYPE_SUBSCRIPTIONS, \"Subs\", null, null));\n"
+         "                    }\n"),
+        ("    private void loadHomeChips() {\n        if (mHomeChips == null) {\n",
+         "    private void loadHomeChips() {\n"
+         "        mHomeChips = new ArrayList<>(); // MAXTUBE: no chips with channel names on Home (official look)\n"
+         "        if (mHomeChips.isEmpty()) {\n"
+         "            return;\n"
+         "        }\n"
+         "        if (mHomeChips == null) {\n"),
+    ]
+    if not path.is_file():
+        warn("home tabs: MobileBrowseActivity not found; Home chips unchanged")
+        return
+    t = rd(path)
+    nl = "\r\n" if "\r\n" in t else "\n"
+    edits = [(o.replace("\n", nl), n.replace("\n", nl)) for o, n in edits]
+    if any(t.count(o) != 1 for o, _ in edits):
+        warn("home tabs: MeeTube's Home chip code changed; Home chips unchanged")
+        return
+    for o, n in edits:
+        t = t.replace(o, n)
+    wr(path, t)
+
+
 def patch_theme(root):
     path = root / "mobile/src/stmobile/java/com/newtube/mobile/ui/common/ThemeMode.java"
     old = ("        if (!prefs.contains(KEY_MODE)) {\n"
@@ -530,6 +569,7 @@ def main():
     patch_tv_install(root, a.repo)
     patch_about(root)
     patch_you_support(root)
+    patch_home_tabs(root)
     patch_signin(root)
     patch_auto_install(root)
     channel_tabs.apply(root, rd, wr, warn)
