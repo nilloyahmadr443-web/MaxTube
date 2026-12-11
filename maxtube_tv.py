@@ -28,6 +28,7 @@ MIRROR = "https://maxtube.nilloyahmadr443.workers.dev"  # site/ Worker: /dl/<tag
 SITE = "https://maxtube.nilloyahmadr443.workers.dev"
 
 warnings = []
+criticals = []  # access codes: never published without them; any other change that no longer fits only warns
 
 
 def rd(path):
@@ -131,6 +132,7 @@ def patch_license(root, panel):
     """Access codes: MaxTube TV runs only for a Google account with time left (same panel and code as the phone)."""
     import maxtube_patch
     if not panel:
+        criticals.append("access codes")
         warn("no --panel given: access codes left out")
         return
     app = root / "smarttubetv/src/main/java/com/liskovsoft/smartyoutubetv2/tv/ui/main/MainApplication.java"
@@ -139,6 +141,7 @@ def patch_license(root, panel):
     m = re.search(r"^([ \t]*)super\.onCreate\(\);[^\n]*\n", t, re.M)
     if m is None or not man.is_file() or rd(man).count("    </application>") != 1 \
             or "com.liskovsoft.smartyoutubetv2.tv.ui.signin.SignInActivity" not in rd(man):
+        criticals.append("access codes")
         warn("access codes: MeeTube TV's app start or manifest moved; access codes left out")
         return
     wr(app, t[:m.end()] + m.group(1) + "com.maxtube.remote.MaxTubeLicense.init(this); // MAXTUBE: access codes\n" + t[m.end():])
@@ -158,10 +161,10 @@ def patch(a):
     patch_license(root, a.panel)
     print(f"MaxTube TV {name}: versionCode {code} (MeeTube TV {upstream}, rev {a.rev}), {n} names changed, "
           f"{len(warnings)} warnings")
-    if warnings and a.strict:
+    if criticals and a.strict:
         for w in warnings:
             print("::error::" + w)
-        sys.exit("MAXTUBE TV PATCH STOPPED: one of MaxTube's changes no longer fits MeeTube TV's new code - nothing is published")
+        sys.exit("MAXTUBE TV PATCH STOPPED: access codes no longer fit MeeTube TV's new code - nothing is published")
     if a.github_output:
         with open(a.github_output, "a") as f:
             f.write(f"code={code}\nname={name}\nupstream_code={upstream}\n")

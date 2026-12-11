@@ -34,6 +34,7 @@ SKIP = re.compile(r"^(mobile_report_.*|mobile_about_star|mobile_about_share_text
 ELEMENT = re.compile(r'<(string|plurals|string-array)\b([^>]*)>(.*?)</\1>', re.S)
 
 warnings = []
+criticals = []
 
 
 def rd(path):
@@ -56,6 +57,14 @@ def warn(msg):
     print("::warning::" + msg)
 
 
+def critical(msg):
+    """A change MaxTube cannot be published without (access codes, admin panel, APK name): stops the build.
+    Everything else only warns: that part keeps MeeTube's own behaviour, so a MeeTube update (often a fix for
+    a YouTube change) still reaches the phones instead of MaxTube staying stuck on an old, breaking version."""
+    criticals.append(msg)
+    warn(msg)
+
+
 def patch_gradle(root, rev):
     path = root / "mobile" / "build.gradle"
     text = rd(path)
@@ -74,7 +83,7 @@ def patch_gradle(root, rev):
     if '"MeeTube_${version}_' in text:
         text = text.replace('"MeeTube_${version}_', '"MaxTube_${version}_')
     else:
-        warn("APK file name pattern not found; files keep MeeTube_ names")
+        critical("APK file name pattern not found; files keep MeeTube_ names")
     names = re.findall(r'versionName\b[^\n]*"(\d+\.\d+\.\d+)[^"]*"\s*$', text, re.M)
     must(names, "stmobile versionName not found")
     wr(path, text)
@@ -600,12 +609,12 @@ REMOTE_SRC = pathlib.Path(__file__).resolve().parent / "app" / "MaxTubeRemote.ja
 def patch_remote(root, panel):
     """MaxTube admin panel link: copy MaxTubeRemote.java in and start it from the Application."""
     if not panel:
-        warn("no --panel given: admin panel link left out")
+        critical("no --panel given: admin panel link left out")
         return
     must(re.fullmatch(r"https://[a-z0-9.-]+(/[A-Za-z0-9._/-]*)?", panel) is not None, "bad --panel URL")
     app = root / "mobile/src/stmobile/java/com/newtube/mobile/MobileMainApplication.java"
     if not app.is_file():
-        warn("admin panel: MobileMainApplication.java moved, panel link left out")
+        critical("admin panel: MobileMainApplication.java moved, panel link left out")
         return
     t = rd(app)
     call = "com.maxtube.remote.MaxTubeRemote.init(this); // MAXTUBE: admin panel link\n"
@@ -613,7 +622,7 @@ def patch_remote(root, panel):
     if m is None:
         m = re.search(r"^([ \t]*)super\.onCreate\(\);[^\n]*\n", t, re.M)
     if m is None:
-        warn("admin panel: no place to start it in MobileMainApplication, panel link left out")
+        critical("admin panel: no place to start it in MobileMainApplication, panel link left out")
         return
     wr(app, t[:m.end()] + m.group(1) + call + t[m.end():])
     dest = root / "mobile/src/stmobile/java/com/maxtube/remote/MaxTubeRemote.java"
@@ -639,7 +648,7 @@ LICENSE_ACTIVITY = ('        <!-- MAXTUBE(access codes): the code / Buy Now scre
 def patch_license(root, panel):
     """Access codes (owner 2026-12-10): MaxTube runs only for a Google account with time left (MaxTubeLicense)."""
     if not panel:
-        warn("no --panel given: access codes left out")
+        critical("no --panel given: access codes left out")
         return
     app = root / "mobile/src/stmobile/java/com/newtube/mobile/MobileMainApplication.java"
     man = root / "mobile/src/stmobile/AndroidManifest.xml"
@@ -647,7 +656,7 @@ def patch_license(root, panel):
     t = rd(app) if app.is_file() else ""
     anchor = "com.maxtube.remote.MaxTubeRemote.init(this); // MAXTUBE: admin panel link\n"
     if t.count(anchor) != 1 or not man.is_file() or rd(man).count("    </application>") != 1 or not signin.is_file():
-        warn("access codes: MeeTube's app start, manifest or sign-in moved; access codes left out")
+        critical("access codes: MeeTube's app start, manifest or sign-in moved; access codes left out")
         return
     m = re.search(r"^([ \t]*)" + re.escape(anchor), t, re.M)
     wr(app, t[:m.end()] + m.group(1) + "com.maxtube.remote.MaxTubeLicense.init(this); // MAXTUBE: access codes\n" + t[m.end():])
@@ -665,7 +674,11 @@ def main():
     ap.add_argument("--panel", default="")
     ap.add_argument("--github-output")
     ap.add_argument("--strict", action="store_true",
-                    help="fail on any warning: a MeeTube change one of MaxTube's changes no longer fits is never published")
+                    help="stop on a warning about a change MaxTube cannot ship without (access codes, admin panel, name); "
+                         "any other change that no longer fits keeps MeeTube's behaviour for that part and is listed")
+    ap.add_argument("--safe", action="store_true",
+                    help="only the changes MaxTube needs (name, updates, sign-in, access codes, admin panel); used when the "
+                         "full build does not compile, so a MeeTube fix still reaches the phones")
     a = ap.parse_args()
     must(0 <= a.rev <= 99, "rev must be 0..99")
     root = pathlib.Path(a.root)
@@ -675,28 +688,30 @@ def main():
     patch_music_code(root)
     patch_source_link(root, a.repo)
     patch_tv_install(root, a.repo)
-    patch_about(root)
-    patch_you_support(root)
-    patch_home_tabs(root)
     patch_signin(root)
     patch_auto_install(root)
-    channel_tabs.apply(root, rd, wr, warn)
-    personal_feed.apply(root, rd, wr, warn)
-    patch_theme(root)
-    patch_buffer(root)
     patch_update_check(root)
+    if not a.safe:
+        patch_about(root)
+        patch_you_support(root)
+        patch_home_tabs(root)
+        channel_tabs.apply(root, rd, wr, warn)
+        personal_feed.apply(root, rd, wr, warn)
+        patch_theme(root)
+        patch_buffer(root)
     patch_remote(root, a.panel)
     patch_license(root, a.panel)
     print(f"MaxTube {name}: versionCode {code} (MeeTube {upstream}, rev {a.rev}), {n} names changed, "
-          f"{len(warnings)} warnings")
-    if warnings and a.strict:
-        for w in warnings:
+          f"{len(warnings)} warnings ({len(criticals)} critical){' - SAFE build' if a.safe else ''}")
+    if criticals and a.strict:
+        for w in criticals:
             print("::error::" + w)
-        sys.exit("MAXTUBE PATCH STOPPED: one of MaxTube's changes no longer fits MeeTube's new code - "
+        sys.exit("MAXTUBE PATCH STOPPED: a change MaxTube cannot ship without no longer fits MeeTube's new code - "
                  "nothing is published, phones keep the current MaxTube until maxtube_patch.py is updated")
     if a.github_output:
         with open(a.github_output, "a") as f:
             f.write(f"code={code}\nname={name}\nupstream_code={upstream}\n")
+            f.write("skipped=" + " | ".join(w.replace("\n", " ") for w in warnings)[:3000] + "\n")
 
 
 if __name__ == "__main__":

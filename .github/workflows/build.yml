@@ -25,6 +25,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 concurrency:
   group: maxtube-build
@@ -80,10 +81,15 @@ jobs:
             src/**/*.gradle*
             src/**/gradle-wrapper.properties
 
+      # A MaxTube change that no longer fits MeeTube's new code keeps MeeTube's behaviour for that part (listed in the
+      # release and in an issue) instead of stopping the update: MeeTube updates often fix a YouTube change, and a
+      # MaxTube stuck on the old version would stop playing. Only access codes / admin panel / name stop it (--strict).
       - name: Make it MaxTube
         if: steps.up.outputs.skip == '0'
         id: patch
-        run: python3 maxtube_patch.py src --rev "${{ steps.up.outputs.rev }}" --repo "$GITHUB_REPOSITORY" --panel "$PANEL" --github-output "$GITHUB_OUTPUT" --strict
+        run: |
+          cp -a src "$RUNNER_TEMP/src-clean"
+          python3 maxtube_patch.py src --rev "${{ steps.up.outputs.rev }}" --repo "$GITHUB_REPOSITORY" --panel "$PANEL" --github-output "$GITHUB_OUTPUT" --strict
 
       - name: Signing key
         if: steps.up.outputs.skip == '0'
@@ -98,15 +104,30 @@ jobs:
 
       - name: Build
         if: steps.up.outputs.skip == '0'
+        id: build
+        continue-on-error: true
         working-directory: src
         run: |
           chmod +x gradlew
-          ./gradlew :mobile:assembleStmobileRelease --no-daemon -x lint
+          # a second try first: a network hiccup must not turn into a safe build
+          ./gradlew :mobile:assembleStmobileRelease --no-daemon -x lint || ./gradlew :mobile:assembleStmobileRelease --no-daemon -x lint
+
+      # The full MaxTube did not compile against MeeTube's new code: build again with only what MaxTube needs
+      # (name, updates, sign-in, access codes, admin panel), so the update still reaches the phones.
+      - name: Safe build
+        if: steps.up.outputs.skip == '0' && steps.build.outcome == 'failure'
+        id: safe
+        run: |
+          echo "::warning::full MaxTube build failed - building the safe version (MeeTube's own Home/Music/Shorts/channel pages)"
+          rm -rf src && mv "$RUNNER_TEMP/src-clean" src
+          python3 maxtube_patch.py src --rev "${{ steps.up.outputs.rev }}" --repo "$GITHUB_REPOSITORY" --panel "$PANEL" --github-output "$GITHUB_OUTPUT" --strict --safe
+          { echo "storeFile=$RUNNER_TEMP/key/maxtube.jks"; grep -v '^storeFile=' "$RUNNER_TEMP/key/keystore.properties"; } > src/keystore.properties
+          cd src && chmod +x gradlew && ./gradlew :mobile:assembleStmobileRelease --no-daemon -x lint
 
       - name: Check the APKs
         if: steps.up.outputs.skip == '0'
         run: |
-          rm -rf src/keystore.properties "$RUNNER_TEMP/key"
+          rm -rf src/keystore.properties "$RUNNER_TEMP/key" "$RUNNER_TEMP/src-clean"
           mkdir dist
           # one APK for every phone: the universal build, named MaxTube.apk
           cp src/mobile/build/outputs/renamed_apks/stmobileRelease/MaxTube_*_universal.apk dist/MaxTube.apk
@@ -132,6 +153,8 @@ jobs:
           NAME: ${{ steps.patch.outputs.name }}
           CODE: ${{ steps.patch.outputs.code }}
           LATEST: ${{ steps.up.outputs.latest }}
+          SAFE: ${{ steps.safe.outcome }}
+          SKIPPED: ${{ steps.safe.outcome == 'success' && steps.safe.outputs.skipped || steps.patch.outputs.skipped }}
         run: |
           ours="$TAG-m$REV"
           curl -fsSL -o meetube.json "https://github.com/$UPSTREAM/releases/download/$TAG/meetube.json" || echo "::warning::no meetube.json upstream"
@@ -143,9 +166,16 @@ jobs:
             echo "Download: [MaxTube.apk](https://github.com/$GITHUB_REPOSITORY/releases/latest/download/MaxTube.apk) (works on every phone)"
             echo
             echo "Source: MeeTube $TAG (https://github.com/$UPSTREAM/tree/$TAG, GPL-3.0) + maxtube_patch.py in this repository."
+            if [ "$SAFE" = "success" ]; then echo; echo "SAFE build: the full MaxTube did not compile against this MeeTube, MaxTube's extra pages use MeeTube's own until maxtube_patch.py is updated."; fi
+            if [ -n "$SKIPPED" ]; then echo; echo "Kept MeeTube's behaviour for: $SKIPPED"; fi
           } > notes.md
           gh release create "$ours" dist/* --repo "$GITHUB_REPOSITORY" --title "MaxTube $NAME" \
             --notes-file notes.md --latest="$LATEST"
+          # Tell the owner / the next Claude session what has to be fitted again
+          if [ "$SAFE" = "success" ] || [ -n "$SKIPPED" ]; then
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "MaxTube $ours: some MaxTube changes need fitting to MeeTube $TAG" \
+              --body-file notes.md || echo "::warning::could not open the reminder issue"
+          fi
           # Fill Cloudflare's copy now (site/ Worker /dl/), so the first phone doesn't wait for GitHub
           curl -fsS -o /dev/null --retry 3 --max-time 300 "https://maxtube.nilloyahmadr443.workers.dev/dl/$ours/MaxTube.apk" \
             || echo "::warning::Cloudflare copy not filled (phones fall back to GitHub)"
