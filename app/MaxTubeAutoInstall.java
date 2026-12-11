@@ -41,6 +41,9 @@ public final class MaxTubeAutoInstall extends BroadcastReceiver {
         if (apk == null || !apk.isFile()) {
             return false;
         }
+        report("upd_try", Build.VERSION.SDK_INT, "i=" + installerOf(context) + " u=" + (Build.VERSION.SDK_INT >= 31
+                && context.checkSelfPermission("android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION")
+                == android.content.pm.PackageManager.PERMISSION_GRANTED ? 1 : 0) + " " + Build.MANUFACTURER);
         PackageInstaller installer = context.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         params.setAppPackageName(context.getPackageName());
@@ -90,6 +93,7 @@ public final class MaxTubeAutoInstall extends BroadcastReceiver {
             return;
         }
         int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
+        report("upd_res", status + 1, String.valueOf(intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)));
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
             if (confirm == null) {
@@ -113,6 +117,29 @@ public final class MaxTubeAutoInstall extends BroadcastReceiver {
                     && com.liskovsoft.sharedutils.helpers.Helpers.isAppInForeground()) {
                 openInstaller(context, intent.getStringExtra(EXTRA_APK));
             }
+        }
+    }
+
+    /**
+     * Owner 2026-12-11 ("আবার install করতে বলছে"): which way each update went, to the panel's speed report -
+     * Android version, who installed MaxTube, the result code. No account or personal data.
+     */
+    private static void report(String ev, int n, String note) {
+        try {
+            com.maxtube.web.MaxtubeWeb.report(ev, 0, n, note);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String installerOf(Context context) {
+        try {
+            if (Build.VERSION.SDK_INT >= 30) {
+                return String.valueOf(context.getPackageManager().getInstallSourceInfo(context.getPackageName())
+                        .getInstallingPackageName());
+            }
+            return String.valueOf(context.getPackageManager().getInstallerPackageName(context.getPackageName()));
+        } catch (Exception e) {
+            return "x";
         }
     }
 

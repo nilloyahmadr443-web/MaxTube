@@ -367,6 +367,13 @@ def patch_auto_install(root):
     if m.count(end) != 1:
         warn("auto install: manifest changed; updates stay manual")
         return
+    perm = '    <uses-permission android:name="android.permission.VIBRATE" />\n'
+    if m.count(perm) != 1:
+        warn("auto install: manifest changed; every update asks for a tap")
+    else:
+        # Owner 2026-12-11 ("আবার install করতে বলছে"): without this Android asks for a tap on every update, even
+        # when MaxTube installed itself; with it, from the next update on it asks nothing (Android 12+).
+        m = m.replace(perm, perm + '    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />\n')
     m = m.replace(end, '        <!-- MAXTUBE(auto install): the result of an update MaxTube installed itself, and "updated" after it -->\n'
                        '        <receiver android:name="com.newtube.mobile.update.MaxTubeAutoInstall" android:exported="false">\n'
                        '            <intent-filter>\n'
