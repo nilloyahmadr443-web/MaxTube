@@ -33,6 +33,47 @@ object MaxtubeWeb {
         "channelRenderer", "postRenderer", "backstagePostThreadRenderer", "searchPyvRenderer"
     )
 
+    // ---- Ready before it is opened (owner 2026-12-11: "section switch করলে অনেক সময় load নেয়") ----
+    // While Home loads, Music, Live and the liked songs are fetched in the background once; opening that tab
+    // takes the result (or waits for the fetch already running) instead of starting from nothing. One use per
+    // fetch and only for a few minutes, so pulling to refresh always asks YouTube again.
+
+    private const val READY_MS = 4 * 60 * 1000L
+    private val ready = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, java.util.concurrent.Future<Any?>>>()
+    private val pool = java.util.concurrent.Executors.newFixedThreadPool(2) { r ->
+        Thread(r, "maxtube-ready").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
+    }
+
+    /** Starts the background fetches (each at most once per [READY_MS]). */
+    @JvmStatic
+    fun warm(loads: Map<String, () -> Any?>) {
+        val now = System.currentTimeMillis()
+        for ((key, load) in loads) {
+            val old = ready[key]
+            if (old != null && now - old.first < READY_MS) continue
+            try {
+                ready[key] = Pair(now, pool.submit(java.util.concurrent.Callable<Any?> {
+                    try { load() } catch (e: Throwable) { null }
+                }))
+            } catch (e: Throwable) {
+                // pool refused: the tab simply loads when opened
+            }
+        }
+    }
+
+    /** The background result for [key] when fresh (waits for a fetch still running), else null. Used once. */
+    @JvmStatic
+    @Suppress("UNCHECKED_CAST")
+    fun <T> take(key: String): T? {
+        val entry = ready.remove(key) ?: return null
+        if (System.currentTimeMillis() - entry.first > READY_MS) return null
+        return try {
+            entry.second.get(25, java.util.concurrent.TimeUnit.SECONDS) as T?
+        } catch (e: Throwable) {
+            null
+        }
+    }
+
     @JvmStatic
     fun signedIn(): Boolean = try {
         WebSession.isSignedIn()
@@ -42,7 +83,18 @@ object MaxtubeWeb {
 
     /** The account's Home, as YouTube's phone app shows it. */
     @JvmStatic
-    fun home(type: Int): MediaGroup? = load(type, false) { browse(JSONObject().put("browseId", HOME)) }
+    fun home(type: Int): MediaGroup? = load(type, false) {
+        browse(JSONObject().put("browseId", HOME)).also { first ->
+            val found = LinkedHashMap<String, String>()
+            chips(first, found)
+            if (found.isNotEmpty()) homeChips = Pair(System.currentTimeMillis(), found)
+        }
+    }
+
+    /** The chips of the last Home (title -> token), so opening Music / Live skips asking for Home again. */
+    @Volatile
+    private var homeChips: Pair<Long, Map<String, String>>? = null
+    private const val CHIPS_MS = 10 * 60 * 1000L
 
     /** The account's own Music / Live chip of its Home (YouTube shows that chip only when it fits the account). */
     @JvmStatic
@@ -71,9 +123,9 @@ object MaxtubeWeb {
     private fun chip(type: Int, names: List<String>, music: Boolean): MediaGroup? {
         if (!signedIn()) return null
         return try {
-            val homePage = browse(JSONObject().put("browseId", HOME))
+            val saved = homeChips?.takeIf { System.currentTimeMillis() - it.first < CHIPS_MS }?.second
             val chips = LinkedHashMap<String, String>()
-            chips(homePage, chips)
+            if (saved != null) chips.putAll(saved) else chips(browse(JSONObject().put("browseId", HOME)), chips)
             val token = chips.entries.firstOrNull { (title, _) ->
                 val t = title.trim().lowercase()
                 names.any { t == it || t.startsWith("$it ") }

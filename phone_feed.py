@@ -28,14 +28,24 @@ PICK_ACTIVITY = ('        <activity android:name="com.maxtube.remote.MaxTubeWebP
 RESUME_NEW = RESUME_OLD + "        com.maxtube.remote.MaxTubeWebPrompt.maybe(this); // MAXTUBE(phone YouTube feed): ask for the web sign-in\n"
 
 HOME_OLD = "        AnonymousHome.watchAccountChanges()\n"
-HOME_NEW = HOME_OLD + ("        // MAXTUBE(phone YouTube feed): the account's Home exactly as the YouTube phone app shows it\n"
+HOME_NEW = HOME_OLD + ("        // MAXTUBE(fast tabs): Music, Live and the liked songs get ready in the background while Home loads\n"
+                       "        com.maxtube.web.MaxtubeWeb.warm(mapOf(\"music\" to { maxtubeLoadMusic() }, \"live\" to { maxtubeLoadLive() },\n"
+                       "            \"liked\" to { maxtubeLoadLikedMusic() }))\n" + "        // MAXTUBE(phone YouTube feed): the account's Home exactly as the YouTube phone app shows it\n"
                        "        com.maxtube.web.MaxtubeWeb.home(MediaGroup.TYPE_HOME)?.let { return Pair(listOf(it), null) }\n")
 MUSIC_OLD = "    fun getMusic(): Pair<List<MediaGroup?>?, String?>? {\n"
-MUSIC_NEW = MUSIC_OLD + ("        // MAXTUBE(phone YouTube feed): the Music chip of the account's YouTube Home\n"
+MUSIC_NEW = ("    fun getMusic(): Pair<List<MediaGroup?>?, String?>? =\n"
+             "        com.maxtube.web.MaxtubeWeb.take(\"music\") ?: maxtubeLoadMusic() // MAXTUBE: ready while Home loaded\n\n"
+             "    private fun maxtubeLoadMusic(): Pair<List<MediaGroup?>?, String?>? {\n") + ("        // MAXTUBE(phone YouTube feed): the Music chip of the account's YouTube Home\n"
                          "        com.maxtube.web.MaxtubeWeb.music(MediaGroup.TYPE_MUSIC)?.let { return Pair(listOf(it), null) }\n")
 LIVE_OLD = "    fun getLive(): Pair<List<MediaGroup?>?, String?>? {\n"
-LIVE_NEW = LIVE_OLD + ("        // MAXTUBE(phone YouTube feed): the Live chip of the account's YouTube Home\n"
+LIVE_NEW = ("    fun getLive(): Pair<List<MediaGroup?>?, String?>? =\n"
+            "        com.maxtube.web.MaxtubeWeb.take(\"live\") ?: maxtubeLoadLive() // MAXTUBE: ready while Home loaded\n\n"
+            "    private fun maxtubeLoadLive(): Pair<List<MediaGroup?>?, String?>? {\n") + ("        // MAXTUBE(phone YouTube feed): the Live chip of the account's YouTube Home\n"
                        "        com.maxtube.web.MaxtubeWeb.live(MediaGroup.TYPE_LIVE)?.let { return Pair(listOf(it), null) }\n")
+LIKED_OLD = "    fun getLikedMusic(): MediaGroup? {\n"
+LIKED_NEW = ("    fun getLikedMusic(): MediaGroup? =\n"
+             "        com.maxtube.web.MaxtubeWeb.take(\"liked\") ?: maxtubeLoadLikedMusic() // MAXTUBE: ready while Home loaded\n\n"
+             "    private fun maxtubeLoadLikedMusic(): MediaGroup? {\n")
 MORE_OLD = '        Log.d(TAG, "Continue group " + mediaGroup.getTitle() + "...");\n'
 MORE_NEW = MORE_OLD + ("        if (mediaGroup instanceof com.maxtube.web.MaxtubeWebRow) { // MAXTUBE(phone YouTube feed): next page\n"
                        "            return com.maxtube.web.MaxtubeWeb.more(mediaGroup);\n"
@@ -50,7 +60,7 @@ def apply(root, rd, wr, warn):
     t, y = rd(bs), rd(ycs)
     nl, ynl = ("\r\n" if "\r\n" in t else "\n"), ("\r\n" if "\r\n" in y else "\n")
     edits = [(o.replace("\n", nl), n.replace("\n", nl)) for o, n in
-             [(HOME_OLD, HOME_NEW), (MUSIC_OLD, MUSIC_NEW), (LIVE_OLD, LIVE_NEW)]]
+             [(HOME_OLD, HOME_NEW), (MUSIC_OLD, MUSIC_NEW), (LIVE_OLD, LIVE_NEW), (LIKED_OLD, LIKED_NEW)]]
     more = (MORE_OLD.replace("\n", ynl), MORE_NEW.replace("\n", ynl))
     bad = [o.strip()[:50] for o, _ in edits if t.count(o) != 1] + ([more[0].strip()[:50]] if y.count(more[0]) != 1 else [])
     if bad:
