@@ -9,6 +9,9 @@ then sees songs YouTube never suggests to him. Here, for a signed-in account:
  - Music (signed in) never shows the country's popular music page: the songs on YouTube's own Home for the
    account, then YouTube's "up next" after the songs it played last / those Home songs. With no songs at all, the
    account's own Home suggestions. Signed out, MeeTube's music page as before.
+ - Home, when neither YouTube's Home nor the history gives anything: the account's subscriptions feed.
+ - Live (signed in): the live streams on the account's Home and in its subscriptions; YouTube's live page only
+   when there are none.
  - Shorts (signed in) start from YouTube's shorts sequence after the shorts / videos the account watched last,
    instead of the same seedless mix every visitor gets.
 """
@@ -37,7 +40,7 @@ HOME_NEW = """        // MAXTUBE(personal feed): an empty Home is filled from th
         return AnonymousHome.resolve(
             { getBrowseRowsTV(BrowseApiHelper::getHomeQuery, MediaGroup.TYPE_HOME) },
             listOf<() -> HomeRows?>({
-                maxtubePersonalRows(MediaGroup.TYPE_HOME, false)
+                maxtubePersonalRows(MediaGroup.TYPE_HOME, false) ?: maxtubeSubsRows()
                     ?: AnonymousHome.mergeTopicFeeds(AnonymousHome.fetchAll(topics))
             })
         )
@@ -48,7 +51,21 @@ HOME_NEW = """        // MAXTUBE(personal feed): an empty Home is filled from th
      * videos it watched last (asked with the account, so YouTube's own algorithm picks them), mixed in turn,
      * without videos already watched. [music]: seeded with the songs in the history and kept to music.
      * Null when signed out, without history, on any failure, or when too little came back.
+     * (maxtubeSubsRows: the account's subscriptions feed, the next fallback for an empty Home.)
      */
+    private fun maxtubeSubsRows(): HomeRows? {
+        try {
+            if (!YouTubeSignInService.instance().isSigned) {
+                return null
+            }
+            val items = getSubscriptions()?.mediaItems?.filterNotNull()?.filter { it.videoId != null } ?: return null
+            return if (items.isEmpty()) null else Pair(listOf(MaxtubeFeedRow(MediaGroup.TYPE_HOME, items)), null)
+        } catch (e: Exception) {
+            android.util.Log.w("MaxTube", "subs feed: $e")
+            return null
+        }
+    }
+
     private fun maxtubePersonalRows(type: Int, music: Boolean): HomeRows? {
         try {
             if (!YouTubeSignInService.instance().isSigned) {
@@ -152,6 +169,55 @@ MUSIC_NEW = """    fun getMusic(): Pair<List<MediaGroup?>?, String?>? {
     }
 """
 
+SHORTS1_OLD = """    fun getShorts(): MediaGroup? {
+        return getShortsTV() ?: getShortsWeb()
+    }
+"""
+
+SHORTS1_NEW = """    fun getShorts(): MediaGroup? {
+        // MAXTUBE(personal feed): signed in, the account's own shorts before the reel every visitor gets
+        return getShortsTV() ?: maxtubePersonalShorts() ?: getShortsWeb()
+    }
+"""
+
+LIVE_OLD = """    fun getLive(): Pair<List<MediaGroup?>?, String?>? {
+        return getBrowseRowsTV(BrowseApiHelper::getLiveQuery, MediaGroup.TYPE_LIVE)
+    }
+"""
+
+LIVE_NEW = """    fun getLive(): Pair<List<MediaGroup?>?, String?>? {
+        // MAXTUBE(personal feed): signed in, the live streams YouTube's Home offers the account and those of its
+        // subscriptions first; YouTube's live page only when the account has none.
+        maxtubePersonalLive()?.let { return it }
+        return getBrowseRowsTV(BrowseApiHelper::getLiveQuery, MediaGroup.TYPE_LIVE)
+    }
+
+    private fun maxtubePersonalLive(): HomeRows? {
+        try {
+            if (!YouTubeSignInService.instance().isSigned) {
+                return null
+            }
+            val sources = AnonymousHome.fetchAll(listOf<() -> List<MediaItem>>(
+                {
+                    getBrowseRowsTV(BrowseApiHelper::getHomeQuery, MediaGroup.TYPE_HOME)?.first.orEmpty()
+                        .filterNotNull().flatMap { it.mediaItems?.filterNotNull() ?: emptyList() }
+                },
+                { getSubscriptions()?.mediaItems?.filterNotNull() ?: emptyList() }
+            )).map { it.getOrNull() ?: emptyList() }
+            val live = LinkedHashMap<String, MediaItem>()
+            sources.flatten().filter { it.isLive && it.videoId != null }
+                .forEach { if (!live.containsKey(it.videoId)) live[it.videoId] = it }
+            if (live.isEmpty()) {
+                return null
+            }
+            return Pair(listOf(MaxtubeFeedRow(MediaGroup.TYPE_LIVE, live.values.toList())), null)
+        } catch (e: Exception) {
+            android.util.Log.w("MaxTube", "personal live: $e")
+            return null
+        }
+    }
+"""
+
 SHORTS_OLD = """    fun getShorts2(): MediaGroup? {
         return getShortsWeb()
     }
@@ -235,11 +301,12 @@ def apply(root, rd, wr, warn):
         return
     t = rd(path)
     nl = "\r\n" if "\r\n" in t else "\n"
-    edits = [(IMPORT_OLD, IMPORT_NEW), (HOME_OLD, HOME_NEW), (MUSIC_OLD, MUSIC_NEW), (SHORTS_OLD, SHORTS_NEW)]
+    edits = [(IMPORT_OLD, IMPORT_NEW), (HOME_OLD, HOME_NEW), (MUSIC_OLD, MUSIC_NEW), (SHORTS_OLD, SHORTS_NEW),
+             (SHORTS1_OLD, SHORTS1_NEW), (LIVE_OLD, LIVE_NEW)]
     edits = [(o.replace("\n", nl), n.replace("\n", nl)) for o, n in edits]
     bad = [o.strip()[:50] for o, _ in edits if t.count(o) != 1]
     if bad or "internal typealias HomeRows" not in t or "object AnonymousHome" not in t:
-        warn("personal feed: MeeTube's Home/Music code changed (" + "; ".join(bad) + "); Home/Music/Shorts unchanged")
+        warn("personal feed: MeeTube's Home/Music code changed (" + "; ".join(bad) + "); Home/Music/Shorts/Live unchanged")
         return
     for o, n in edits:
         t = t.replace(o, n)
