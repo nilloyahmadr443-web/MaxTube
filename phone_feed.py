@@ -13,6 +13,12 @@ BS2 = "MediaServiceCore/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/brows
 YCS = "MediaServiceCore/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/YouTubeContentService.java"
 DEST = "MediaServiceCore/youtubeapi/src/main/java/com/maxtube/web/MaxtubeWeb.kt"
 SRC = pathlib.Path(__file__).resolve().parent / "app" / "MaxtubeWeb.kt"
+# MaxTube's Gmail sign-in runs in the phone's browser and makes no web sign-in: Home asks for it once (again after a day)
+MBA = "mobile/src/stmobile/java/com/newtube/mobile/ui/browse/MobileBrowseActivity.java"
+PROMPT_DEST = "mobile/src/stmobile/java/com/maxtube/remote/MaxTubeWebPrompt.java"
+PROMPT_SRC = pathlib.Path(__file__).resolve().parent / "app" / "MaxTubeWebPrompt.java"
+RESUME_OLD = "    protected void onResume() {\n        super.onResume();\n"
+RESUME_NEW = RESUME_OLD + "        com.maxtube.remote.MaxTubeWebPrompt.maybe(this); // MAXTUBE(phone YouTube feed): ask for the web sign-in\n"
 
 HOME_OLD = "        AnonymousHome.watchAccountChanges()\n"
 HOME_NEW = HOME_OLD + ("        // MAXTUBE(phone YouTube feed): the account's Home exactly as the YouTube phone app shows it\n"
@@ -50,4 +56,13 @@ def apply(root, rd, wr, warn):
     dest = root / DEST
     dest.parent.mkdir(parents=True, exist_ok=True)
     wr(dest, rd(SRC))
+    mba = root / MBA
+    m = rd(mba) if mba.is_file() else ""
+    mnl = "\r\n" if "\r\n" in m else "\n"
+    if m.count(RESUME_OLD.replace("\n", mnl)) != 1:
+        warn("phone feed: Home's onResume changed; MaxTube does not ask for the YouTube web sign-in by itself")
+    else:
+        wr(mba, m.replace(RESUME_OLD.replace("\n", mnl), RESUME_NEW.replace("\n", mnl)))
+        (root / PROMPT_DEST).parent.mkdir(parents=True, exist_ok=True)
+        wr(root / PROMPT_DEST, rd(PROMPT_SRC))
     print("phone feed: Home, Music and Live from the YouTube phone app's feed for the signed-in account")
