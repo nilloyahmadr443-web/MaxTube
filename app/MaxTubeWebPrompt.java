@@ -73,8 +73,11 @@ public final class MaxTubeWebPrompt {
 
         private void open(String email) {
             try {
-                startActivity(new Intent(this, com.newtube.mobile.ui.signin.MobileWebSignInActivity.class)
-                        .putExtra(EXTRA_EMAIL, email));
+                Intent web = new Intent(this, com.newtube.mobile.ui.signin.MobileWebSignInActivity.class);
+                if (getIntent().getExtras() != null) {
+                    web.putExtras(getIntent().getExtras()); // the TV code page to open after it (one sign-in)
+                }
+                startActivity(web.putExtra(EXTRA_EMAIL, email));
             } catch (Throwable ignored) {
             }
             finish();

@@ -24,6 +24,10 @@ LOAD_OLD = "web.loadUrl(mWebDone ? mThenUrl : isAdding() ? ADD_URL : SIGN_IN_URL
 LOAD_NEW = ("web.loadUrl(mWebDone ? mThenUrl : com.maxtube.remote.MaxTubeWebPrompt.withHint(getIntent(), "
             "isAdding() ? ADD_URL : SIGN_IN_URL)); // MAXTUBE: the Gmail picked from the phone's accounts")
 MANIFEST = "mobile/src/stmobile/AndroidManifest.xml"
+MSA = "mobile/src/stmobile/java/com/newtube/mobile/ui/signin/MobileSignInActivity.java"
+SIGNIN_OLD = "        startActivity(new Intent(this, MobileWebSignInActivity.class)\n                .putExtra(MobileWebSignInActivity.EXTRA_THEN_URL, url)"
+SIGNIN_NEW = ("        startActivity(new Intent(this, com.maxtube.remote.MaxTubeWebPrompt.Pick.class) // MAXTUBE: Gmail list first\n"
+              "                .putExtra(MobileWebSignInActivity.EXTRA_THEN_URL, url)")
 PICK_ACTIVITY = ('        <activity android:name="com.maxtube.remote.MaxTubeWebPrompt$Pick" android:exported="false"\n'
                  '            android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" />\n')
 RESUME_NEW = RESUME_OLD + "        com.maxtube.remote.MaxTubeWebPrompt.maybe(this); // MAXTUBE(phone YouTube feed): ask for the web sign-in\n"
@@ -123,4 +127,11 @@ def apply(root, rd, wr, warn):
         wr(man, mf.replace("    </application>", PICK_ACTIVITY + "    </application>"))
         (root / PROMPT_DEST).parent.mkdir(parents=True, exist_ok=True)
         wr(root / PROMPT_DEST, rd(PROMPT_SRC))
+        # One sign-in for both parts: MeeTube's sign-in page first shows the phone's Gmail list
+        msa = root / MSA
+        s = rd(msa) if msa.is_file() else ""
+        if s.count(SIGNIN_OLD) == 1:
+            wr(msa, s.replace(SIGNIN_OLD, SIGNIN_NEW))
+        else:
+            warn("phone feed: MeeTube's sign-in page changed; sign-in asks for the email as before")
     print("phone feed: Home, Music and Live from the YouTube phone app's feed for the signed-in account")
