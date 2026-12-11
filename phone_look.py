@@ -49,9 +49,9 @@ LINE_CLASS = r'''
             mDp = context.getResources().getDisplayMetrics().density;
             int bg = ContextCompat.getColor(context, R.color.mobile_color_background);
             boolean dark = androidx.core.graphics.ColorUtils.calculateLuminance(bg) < 0.5;
-            mInk = dark ? 0xFFF1F1F1 : 0xFF0F0F0F;
-            mTrack = dark ? 0x40FFFFFF : 0x33000000;
-            mPaint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            mInk = dark ? 0xFFF1F1F1 : 0xFF000000;
+            mTrack = dark ? 0xFF5A5A5A : 0xFF9E9E9E;
+            mPaint.setStrokeCap(android.graphics.Paint.Cap.BUTT); // square ends, as the official line
         }
 
         void start() {
@@ -96,28 +96,36 @@ LINE_CLASS = r'''
 
         @Override
         protected void onDraw(android.graphics.Canvas canvas) {
+            // The official app's sizes (owner's screenshot, 2026-12-11): a ▶ 16dp wide and 19dp tall, a
+            // 10.6dp gap, a 208dp line 3.5dp thick - grey, filling red with a pink head.
             float d = mDp;
-            float len = (36 + 104 * mGrow) * d;
-            float tri = 10 * d;
-            float gap = 7 * d;
-            float x0 = (getWidth() - (tri + gap + len)) / 2f;
+            float tri = 16 * d;
+            float gap = 10.6f * d;
+            float full = Math.min(208 * d, getWidth() - tri - gap - 64 * d);
+            float len = full * (0.8f + 0.2f * mGrow);
+            float x0 = (getWidth() - (tri + gap + full)) / 2f;
             float cy = getHeight() / 2f;
             mPlay.reset();
-            mPlay.moveTo(x0, cy - 5.5f * d);
+            mPlay.moveTo(x0, cy - 9.5f * d);
             mPlay.lineTo(x0 + tri, cy);
-            mPlay.lineTo(x0, cy + 5.5f * d);
+            mPlay.lineTo(x0, cy + 9.5f * d);
             mPlay.close();
+            mPaint.setShader(null);
             mPaint.setStyle(android.graphics.Paint.Style.FILL);
             mPaint.setColor(mInk);
             canvas.drawPath(mPlay, mPaint);
             float lx = x0 + tri + gap;
             mPaint.setStyle(android.graphics.Paint.Style.STROKE);
-            mPaint.setStrokeWidth(2.5f * d);
+            mPaint.setStrokeWidth(3.5f * d);
             mPaint.setColor(mTrack);
             canvas.drawLine(lx, cy, lx + len, cy, mPaint);
             if (mFill > 0f) {
-                mPaint.setColor(0xFFFF0033);
-                canvas.drawLine(lx, cy, lx + len * mFill, cy, mPaint);
+                float fx = lx + len * mFill;
+                mPaint.setColor(0xFFEE3340);
+                mPaint.setShader(new android.graphics.LinearGradient(Math.max(lx, fx - 48 * d), 0, fx, 0,
+                        0xFFEE3340, 0xFFE8418C, android.graphics.Shader.TileMode.CLAMP));
+                canvas.drawLine(lx, cy, fx, cy, mPaint);
+                mPaint.setShader(null);
             }
         }
     }
@@ -127,9 +135,9 @@ PREVIEW = '''<?xml version="1.0" encoding="utf-8"?>
 <!-- MAXTUBE(launch line): the Settings preview of the opening line. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="96dp" android:height="96dp" android:viewportWidth="240" android:viewportHeight="240">
-    <path android:fillColor="#FF808080" android:pathData="M52,108 L74,120 L52,132 Z" />
-    <path android:strokeColor="#40808080" android:strokeWidth="6" android:strokeLineCap="round" android:pathData="M90,120 L190,120" />
-    <path android:strokeColor="#FFFF0033" android:strokeWidth="6" android:strokeLineCap="round" android:pathData="M90,120 L150,120" />
+    <path android:fillColor="#FF808080" android:pathData="M30,108 L46,120 L30,132 Z" />
+    <path android:strokeColor="#FF9E9E9E" android:strokeWidth="5" android:pathData="M58,120 L210,120" />
+    <path android:strokeColor="#FFEE3340" android:strokeWidth="5" android:pathData="M58,120 L140,120" />
 </vector>
 '''
 
@@ -409,9 +417,29 @@ def apply_official(root, rd, wr, warn):
     track = j / "ui/common/GlassChipTrack.java"
     t = _edit(rd(track) if track.is_file() else "", [
         ("                chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);",
-         "                chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16); // MAXTUBE: as YouTube's tabs"),
+         "                chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18); // MAXTUBE: the official tabs' size\n"
+         "                int tabPad = Math.round(9 * mDp); // 18dp between two words, as the official row\n"
+         "                chip.setPadding(tabPad, 0, tabPad, 0);\n"
+         "                if (\"+\".contentEquals(mLabels.get(i))) { // MAXTUBE: the thin + before Home\n"
+         "                    chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);\n"
+         "                    chip.setTypeface(android.graphics.Typeface.create(\"sans-serif-light\", android.graphics.Typeface.NORMAL));\n"
+         "                    chip.setPadding(Math.round(10 * mDp), 0, Math.round(16 * mDp), Math.round(2 * mDp));\n"
+         "                }"),
+        ("                chip.setTextColor(mLightTheme ? Color.BLACK : Color.WHITE);\n",
+         "                chip.setTextColor(mLightTheme ? Color.BLACK : Color.WHITE);\n"
+         "                if (\"+\".contentEquals(chip.getText())) {\n"
+         "                    continue; // MAXTUBE: keeps its thin face\n"
+         "                }\n"),
         ("                        i == on ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL));",
          "                        android.graphics.Typeface.NORMAL)); // MAXTUBE: the pill marks the pick"),
+        ("    private void pick(int index) {\n",
+         "    private void pick(int index) {\n"
+         "        if (mTabs && index < mLabels.size() && \"+\".contentEquals(mLabels.get(index))) {\n"
+         "            if (mPicked != null) { // MAXTUBE: + opens Search; it is no tab, the pill stays\n"
+         "                mPicked.onPicked(index);\n"
+         "            }\n"
+         "            return;\n"
+         "        }\n"),
         ("""                if (mSelected >= 0) { // the line under the pick, its text's width
                     float inset = CHIP_PAD * mDp;
                     float line = 3 * mDp;
@@ -421,13 +449,26 @@ def apply_official(root, rd, wr, warn):
                     mRect.set(mLeft.getValue() + inset, y, mRight.getValue() - inset, y + line);
                     canvas.drawRoundRect(mRect, line / 2f, line / 2f, mPaint);
                 }""",
-         """                if (mSelected >= 0) { // MAXTUBE: a soft accent pill behind the pick, as YouTube 2026
-                    float h = CHIP_H * mDp * 0.86f;
+         """                if (mSelected >= 0) { // MAXTUBE: the official pick - a soft grey pill 37dp tall, a thin pink rim
+                    float h = 37 * mDp;
                     float y = (getHeight() - h) / 2f;
+                    float out = 1.5f * mDp;
+                    mRect.set(mLeft.getValue() - out, y, mRight.getValue() + out, y + h);
                     mPaint.setStyle(Paint.Style.FILL);
-                    mPaint.setColor((mUnderline & 0x00FFFFFF) | (mLightTheme ? 0x26000000 : 0x47000000));
-                    mRect.set(mLeft.getValue(), y, mRight.getValue(), y + h);
+                    mPaint.setShader(new android.graphics.LinearGradient(0, mRect.top, 0, mRect.bottom,
+                            mLightTheme ? 0xFFEFE5E9 : 0x38FFFFFF, mLightTheme ? 0xFFE5E5E8 : 0x24FFFFFF,
+                            android.graphics.Shader.TileMode.CLAMP));
                     canvas.drawRoundRect(mRect, h / 2f, h / 2f, mPaint);
+                    float rim = 1.1f * mDp;
+                    mRect.inset(rim / 2f, rim / 2f);
+                    mPaint.setStyle(Paint.Style.STROKE);
+                    mPaint.setStrokeWidth(rim);
+                    mPaint.setShader(new android.graphics.LinearGradient(mRect.left, mRect.top, mRect.right, mRect.bottom,
+                            mLightTheme ? 0xFFF0A9BC : 0x99FF7A9A, mLightTheme ? 0xFFE9CDD6 : 0x55FF7A9A,
+                            android.graphics.Shader.TileMode.CLAMP));
+                    canvas.drawRoundRect(mRect, mRect.height() / 2f, mRect.height() / 2f, mPaint);
+                    mPaint.setShader(null);
+                    mPaint.setStyle(Paint.Style.FILL);
                 }"""),
     ], warn, "official look: the tab row changed; it keeps the line under the pick")
     if t:
@@ -471,8 +512,255 @@ def apply_official(root, rd, wr, warn):
         wr(browse, b)
 
 
+BELL_CLASS = r"""package com.newtube.mobile.ui.common;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Canvas;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.RectF;
+import android.graphics.drawable.Drawable;
+import android.widget.ImageButton;
+
+import androidx.core.content.ContextCompat;
+
+import com.liskovsoft.smartyoutubetv2.tv.R;
+import com.newtube.mobile.notify.NotifyHistory;
+
+/**
+ * MAXTUBE(official look, owner 2026-12-11): the top bar's bell with the official app's red count
+ * ("9+" above nine) for the new-upload notifications the bell has not shown yet. A tap on the bell
+ * marks them seen.
+ */
+public final class MaxTubeBell {
+    private static final String PREFS = "maxtube_bell";
+    private static final String KEY_SEEN = "seen_at";
+
+    private MaxTubeBell() {
+    }
+
+    public static void sync(ImageButton bell) {
+        Context context = bell.getContext();
+        long seen = prefs(context).getLong(KEY_SEEN, 0);
+        int count = 0;
+        try {
+            for (NotifyHistory.Entry entry : NotifyHistory.all(context)) {
+                if (entry.at > seen) {
+                    count++;
+                }
+            }
+        } catch (RuntimeException e) {
+            count = 0;
+        }
+        Drawable icon = ContextCompat.getDrawable(context, R.drawable.maxtube_bell);
+        bell.setImageDrawable(count > 0 && icon != null ? new Badged(context, icon, count) : icon);
+    }
+
+    public static void seen(ImageButton bell) {
+        prefs(bell.getContext()).edit().putLong(KEY_SEEN, System.currentTimeMillis()).apply();
+        sync(bell);
+    }
+
+    private static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    /** The bell, and a red pill with a white rim from its middle to past its top-right corner. */
+    private static final class Badged extends Drawable {
+        private final Drawable mIcon;
+        private final String mText;
+        private final float mDp;
+        private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF mRect = new RectF();
+
+        Badged(Context context, Drawable icon, int count) {
+            mIcon = icon;
+            mText = count > 9 ? "9+" : String.valueOf(count);
+            mDp = context.getResources().getDisplayMetrics().density;
+            mPaint.setTextSize(10.5f * context.getResources().getDisplayMetrics().scaledDensity);
+            mPaint.setTypeface(android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL));
+            mPaint.setTextAlign(Paint.Align.CENTER);
+        }
+
+        @Override
+        protected void onBoundsChange(android.graphics.Rect bounds) {
+            mIcon.setBounds(bounds);
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            mIcon.draw(canvas);
+            android.graphics.Rect b = getBounds();
+            float h = 16 * mDp;
+            float w = Math.max(h, mPaint.measureText(mText) + 11 * mDp);
+            float left = b.exactCenterX() - 1 * mDp;
+            float top = b.top - 3 * mDp;
+            float rim = 1.6f * mDp;
+            mRect.set(left - rim, top - rim, left + w + rim, top + h + rim);
+            mPaint.setStyle(Paint.Style.FILL);
+            mPaint.setColor(0xFFFFFFFF);
+            canvas.drawRoundRect(mRect, mRect.height() / 2f, mRect.height() / 2f, mPaint);
+            mRect.set(left, top, left + w, top + h);
+            mPaint.setColor(0xFFD3262E);
+            canvas.drawRoundRect(mRect, h / 2f, h / 2f, mPaint);
+            mPaint.setColor(0xFFFFFFFF);
+            Paint.FontMetrics fm = mPaint.getFontMetrics();
+            canvas.drawText(mText, mRect.centerX(), mRect.centerY() - (fm.ascent + fm.descent) / 2f, mPaint);
+        }
+
+        @Override
+        public int getIntrinsicWidth() {
+            return mIcon.getIntrinsicWidth();
+        }
+
+        @Override
+        public int getIntrinsicHeight() {
+            return mIcon.getIntrinsicHeight();
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            mIcon.setAlpha(alpha);
+        }
+
+        @Override
+        public void setColorFilter(ColorFilter filter) {
+            mIcon.setColorFilter(filter);
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
+    }
+}
+"""
+
+# Our own outline icons in the official app's weight (2.2dp lines on a 24dp box) - not YouTube's artwork.
+ICON_HEAD = ('<?xml version="1.0" encoding="utf-8"?>\n<!-- MAXTUBE(official look): MaxTube\'s own icon, drawn in the '
+             'official app\'s weight. -->\n<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
+             '    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24"{tint}>\n')
+HOUSE = "M4,10.4 L12,3.6 L20,10.4 L20,19.2 Q20,20.8 18.4,20.8 L14.6,20.8 L14.6,15.4 Q14.6,14.2 13.4,14.2 L10.6,14.2 Q9.4,14.2 9.4,15.4 L9.4,20.8 L5.6,20.8 Q4,20.8 4,19.2 Z"
+ICONS = {
+    "ic_nav_home_outline": f'    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2.2" android:strokeLineJoin="round" android:pathData="{HOUSE}" />\n',
+    "ic_nav_home_fill": f'    <path android:fillColor="#FFFFFFFF" android:strokeColor="#FFFFFFFF" android:strokeWidth="2.2" android:strokeLineJoin="round" android:pathData="M4,10.4 L12,3.6 L20,10.4 L20,19.2 Q20,20.8 18.4,20.8 L5.6,20.8 Q4,20.8 4,19.2 Z" />\n',
+    "ic_nav_shorts_outline": '    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2.2" android:strokeLineJoin="round" android:pathData="M9,2.6h6a3.4,3.4 0,0 1,3.4 3.4v12a3.4,3.4 0,0 1,-3.4 3.4h-6a3.4,3.4 0,0 1,-3.4 -3.4v-12a3.4,3.4 0,0 1,3.4 -3.4z" />\n'
+                             '    <path android:fillColor="#FFFFFFFF" android:pathData="M10.3,8.9v6.2l5,-3.1z" />\n',
+    "ic_nav_shorts_fill": '    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M9,1.5h6a4.5,4.5 0,0 1,4.5 4.5v12a4.5,4.5 0,0 1,-4.5 4.5h-6a4.5,4.5 0,0 1,-4.5 -4.5v-12a4.5,4.5 0,0 1,4.5 -4.5zM10.3,8.9v6.2l5,-3.1z" />\n',
+    # the Downloads slot wears the official bar's round plus
+    "maxtube_nav_create_outline": '    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2.2" android:pathData="M12,2.7a9.3,9.3 0,1 1,0 18.6a9.3,9.3 0,1 1,0 -18.6z" />\n'
+                                '    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round" android:pathData="M12,7.6v8.8M7.6,12h8.8" />\n',
+    "maxtube_nav_create_fill": '    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M12,1.6a10.4,10.4 0,1 1,0 20.8a10.4,10.4 0,1 1,0 -20.8zM10.9,7.6v3.3h-3.3v2.2h3.3v3.3h2.2v-3.3h3.3v-2.2h-3.3v-3.3z" />\n',
+    "maxtube_bell": '    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineJoin="round" android:pathData="M12,3.4c-3.4,0 -5.9,2.6 -5.9,6v4.1l-1.9,2.9v0.8h15.6v-0.8l-1.9,-2.9v-4.1c0,-3.4 -2.5,-6 -5.9,-6z" />\n'
+                    '    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2" android:strokeLineCap="round" android:pathData="M9.7,19.6a2.4,2.4 0,0 0,4.6 0" />\n',
+    "ic_mobile_search": '    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2.2" android:pathData="M10.6,3.9a6.7,6.7 0,1 1,0 13.4a6.7,6.7 0,1 1,0 -13.4z" />\n'
+                        '    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round" android:pathData="M15.5,15.5L20.4,20.4" />\n',
+}
+TINTED = {"maxtube_bell", "ic_mobile_search"}  # the top bar's: in the page's ink
+
+
+def apply_icons(root, rd, wr, warn):
+    res = root / "mobile/src/stmobile/res/drawable"
+    if not (res / "ic_nav_home_outline.xml").is_file() or not (res / "ic_mobile_search.xml").is_file():
+        warn("official icons: MeeTube's icons moved; the old icons stay")
+        return
+    for name, body in ICONS.items():
+        tint = '\n    android:tint="@color/mobile_color_on_surface"' if name in TINTED else ""
+        wr(res / f"{name}.xml", ICON_HEAD.format(tint=tint) + body + "</vector>\n")
+    wr(res / "maxtube_nav_create.xml", '<?xml version="1.0" encoding="utf-8"?>\n'
+       '<selector xmlns:android="http://schemas.android.com/apk/res/android">\n'
+       '    <item android:drawable="@drawable/maxtube_nav_create_fill" android:state_checked="true" />\n'
+       '    <item android:drawable="@drawable/maxtube_nav_create_outline" />\n</selector>\n')
+    browse = root / "mobile/src/stmobile/java/com/newtube/mobile/ui/browse/MobileBrowseActivity.java"
+    t = _edit(rd(browse), [
+        ("            case VideoDownloads.SECTION_ID:\n                return R.drawable.ic_nav_downloads;\n",
+         "            case VideoDownloads.SECTION_ID: // MAXTUBE(official look): the bar's round plus\n"
+         "                return R.drawable.maxtube_nav_create;\n"),
+    ], warn, "official icons: the bar's icon code changed; Downloads keeps its own icon")
+    if t:
+        wr(browse, t)
+
+
+def apply_header(root, rd, wr, warn):
+    """The official top bar's sizes (owner's screenshot): logo 30dp, name 25sp, bell and search 48dp apart-ish, no Cast."""
+    base = root / "mobile/src/stmobile"
+    j = base / "java/com/newtube/mobile"
+    hb = j / "ui/common/HomeBar.java"
+    t = _edit(rd(hb) if hb.is_file() else "", [
+        ("getBoolean(KEY_CAST, true);", "getBoolean(KEY_CAST, false); // MAXTUBE: no Cast in the bar, as the official app"),
+    ], warn, "official header: HomeBar changed; Cast stays in the bar")
+    if t:
+        wr(hb, t)
+    lay = base / "res/layout/activity_mobile_browse.xml"
+    t = _edit(rd(lay), [
+        ("""                    android:id="@+id/mobile_bell_button"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:visibility="gone"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/mobile_settings_home_bell"
+                    android:padding="11dp"
+                    android:src="@drawable/ic_menu_bell" />""",
+         """                    android:id="@+id/mobile_bell_button"
+                    android:layout_width="50dp"
+                    android:layout_height="44dp"
+                    android:visibility="gone"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/mobile_settings_home_bell"
+                    android:paddingHorizontal="14dp"
+                    android:paddingVertical="11dp"
+                    android:src="@drawable/maxtube_bell" />"""),
+        ("""                    android:id="@+id/mobile_search_button"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:visibility="gone"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/mobile_search_button"
+                    android:padding="11dp\"""",
+         """                    android:id="@+id/mobile_search_button"
+                    android:layout_width="50dp"
+                    android:layout_height="44dp"
+                    android:visibility="gone"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="@string/mobile_search_button"
+                    android:paddingHorizontal="14dp"
+                    android:paddingVertical="11dp\""""),
+    ], warn, "official header: the top bar layout changed; the bell keeps its old look")
+    if t is None:
+        return
+    browse = j / "ui/browse/MobileBrowseActivity.java"
+    b = _edit(rd(browse), [
+        ("        mark.getLayoutParams().width = Math.round(28 * density);\n"
+         "        mark.getLayoutParams().height = Math.round(28 * density);\n",
+         "        mark.getLayoutParams().width = Math.round(30 * density); // MAXTUBE: the official logo's size\n"
+         "        mark.getLayoutParams().height = Math.round(30 * density);\n"
+         "        ((ViewGroup.MarginLayoutParams) mark.getLayoutParams()).setMarginEnd(Math.round(3 * density));\n"),
+        ("        name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 21);\n",
+         "        name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 25); // MAXTUBE: as the official name\n"),
+        ("        mBellButton.setOnClickListener(v -> com.newtube.mobile.ui.notifications.MobileNotificationsActivity.open(this));\n",
+         "        mBellButton.setOnClickListener(v -> {\n"
+         "            com.newtube.mobile.ui.common.MaxTubeBell.seen(mBellButton); // MAXTUBE: the red count goes\n"
+         "            com.newtube.mobile.ui.notifications.MobileNotificationsActivity.open(this);\n"
+         "        });\n"),
+        ("        mBellButton.setVisibility(bellShown ? View.VISIBLE : View.GONE);\n",
+         "        mBellButton.setVisibility(bellShown ? View.VISIBLE : View.GONE);\n"
+         "        if (bellShown) {\n"
+         "            com.newtube.mobile.ui.common.MaxTubeBell.sync(mBellButton); // MAXTUBE: the red count\n"
+         "        }\n"),
+    ], warn, "official header: Home's top bar code changed; the bell keeps its old look")
+    if b is None:
+        return
+    wr(lay, t)
+    wr(browse, b)
+    wr(j / "ui/common/MaxTubeBell.java", BELL_CLASS)
+
+
 def apply(root, rd, wr, warn):
     apply_launch_line(root, rd, wr, warn)
     apply_refresh(root, rd, wr, warn)
     apply_notify(root, rd, wr, warn)
     apply_official(root, rd, wr, warn)
+    apply_icons(root, rd, wr, warn)
+    apply_header(root, rd, wr, warn)

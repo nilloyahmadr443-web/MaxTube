@@ -454,9 +454,13 @@ HOME_TABS_METHODS = """
     private static final int[] MAXTUBE_MAIN_TABS = {MediaGroup.TYPE_MUSIC, MediaGroup.TYPE_LIVE};
     private static final int[] MAXTUBE_MORE_TABS = {MediaGroup.TYPE_GAMING, MediaGroup.TYPE_NEWS, MediaGroup.TYPE_SPORTS};
     private static final long MAXTUBE_MORE_ID = 3_000_000;
+    // MAXTUBE(official tabs, owner 2026-12-11): "+" before Home and Podcasts after Live, as the official row.
+    private static final long MAXTUBE_PLUS_ID = 3_000_001;
+    private static final long MAXTUBE_PODCASTS_ID = 3_000_002;
 
     private List<FeedStrip.Item> maxtubeHomeTabs() {
         List<FeedStrip.Item> tabs = new ArrayList<>();
+        tabs.add(new FeedStrip.Item(MAXTUBE_PLUS_ID, "+", null, null));
         tabs.add(new FeedStrip.Item(MediaGroup.TYPE_HOME, "Home", null, null));
         if (findKnownSection(MediaGroup.TYPE_SUBSCRIPTIONS) != null) {
             tabs.add(new FeedStrip.Item(MediaGroup.TYPE_SUBSCRIPTIONS, "Subs", null, null));
@@ -470,6 +474,7 @@ HOME_TABS_METHODS = """
                 tabs.add(new FeedStrip.Item(id, section.getTitle(), null, null));
             }
         }
+        tabs.add(new FeedStrip.Item(MAXTUBE_PODCASTS_ID, "Podcasts", null, null));
         boolean more = false;
         for (int id : MAXTUBE_MORE_TABS) {
             BrowseSection section = findKnownSection(id);
@@ -506,6 +511,11 @@ HOME_TABS_METHODS = """
             showMoreTabs();
             return;
         }
+        if (item.id == MAXTUBE_PLUS_ID || item.id == MAXTUBE_PODCASTS_ID) { // they open Search; the pick stays
+            mTabs.select(mTabs.selected());
+            SearchPresenter.instance(this).startSearch(item.id == MAXTUBE_PODCASTS_ID ? "podcast" : null);
+            return;
+        }
         if (mStrip.mode() != FeedStrip.MODE_CHIPS) { // over Subscriptions: a tab opens its section
             if (item.id == mCurrentSectionId) {
                 return;
@@ -534,6 +544,7 @@ HOME_TABS_METHODS = """
             onSectionChosen(mi.getItemId());
             return true;
         });
+        menu.setOnDismissListener(m -> mTabs.select(mTabs.selected())); // the pill back off More
         menu.show();
     }
 
