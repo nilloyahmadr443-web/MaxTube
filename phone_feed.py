@@ -18,6 +18,13 @@ MBA = "mobile/src/stmobile/java/com/newtube/mobile/ui/browse/MobileBrowseActivit
 PROMPT_DEST = "mobile/src/stmobile/java/com/maxtube/remote/MaxTubeWebPrompt.java"
 PROMPT_SRC = pathlib.Path(__file__).resolve().parent / "app" / "MaxTubeWebPrompt.java"
 RESUME_OLD = "    protected void onResume() {\n        super.onResume();\n"
+MWS = "mobile/src/stmobile/java/com/newtube/mobile/ui/signin/MobileWebSignInActivity.java"
+LOAD_OLD = "web.loadUrl(mWebDone ? mThenUrl : isAdding() ? ADD_URL : SIGN_IN_URL);"
+LOAD_NEW = ("web.loadUrl(mWebDone ? mThenUrl : com.maxtube.remote.MaxTubeWebPrompt.withHint(getIntent(), "
+            "isAdding() ? ADD_URL : SIGN_IN_URL)); // MAXTUBE: the Gmail picked from the phone's accounts")
+MANIFEST = "mobile/src/stmobile/AndroidManifest.xml"
+PICK_ACTIVITY = ('        <activity android:name="com.maxtube.remote.MaxTubeWebPrompt$Pick" android:exported="false"\n'
+                 '            android:theme="@android:style/Theme.Translucent.NoTitleBar" android:excludeFromRecents="true" />\n')
 RESUME_NEW = RESUME_OLD + "        com.maxtube.remote.MaxTubeWebPrompt.maybe(this); // MAXTUBE(phone YouTube feed): ask for the web sign-in\n"
 
 HOME_OLD = "        AnonymousHome.watchAccountChanges()\n"
@@ -59,10 +66,15 @@ def apply(root, rd, wr, warn):
     mba = root / MBA
     m = rd(mba) if mba.is_file() else ""
     mnl = "\r\n" if "\r\n" in m else "\n"
-    if m.count(RESUME_OLD.replace("\n", mnl)) != 1:
-        warn("phone feed: Home's onResume changed; MaxTube does not ask for the YouTube web sign-in by itself")
+    mws, man = root / MWS, root / MANIFEST
+    w = rd(mws) if mws.is_file() else ""
+    mf = rd(man) if man.is_file() else ""
+    if m.count(RESUME_OLD.replace("\n", mnl)) != 1 or w.count(LOAD_OLD) != 1 or mf.count("    </application>") != 1:
+        warn("phone feed: Home's onResume, the web sign-in page or the manifest changed; MaxTube does not ask for the YouTube web sign-in by itself")
     else:
         wr(mba, m.replace(RESUME_OLD.replace("\n", mnl), RESUME_NEW.replace("\n", mnl)))
+        wr(mws, w.replace(LOAD_OLD, LOAD_NEW))
+        wr(man, mf.replace("    </application>", PICK_ACTIVITY + "    </application>"))
         (root / PROMPT_DEST).parent.mkdir(parents=True, exist_ok=True)
         wr(root / PROMPT_DEST, rd(PROMPT_SRC))
     print("phone feed: Home, Music and Live from the YouTube phone app's feed for the signed-in account")
