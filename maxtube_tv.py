@@ -24,6 +24,7 @@ BRAND = re.compile(r"MeeTube")
 SKIP = re.compile(r"^(donate_.*)$")
 ELEMENT = re.compile(r'<(string|plurals|string-array)\b([^>]*)>(.*?)</\1>', re.S)
 ABIS = ["armeabi-v7a", "arm64-v8a"]
+MIRROR = "https://maxtube.nilloyahmadr443.workers.dev"  # site/ Worker: /dl/<tag>/<file> = the release file, cached by Cloudflare
 SITE = "https://maxtube.nilloyahmadr443.workers.dev"
 
 warnings = []
@@ -177,10 +178,14 @@ def manifest(a):
     base = f"https://github.com/{a.repo}/releases/download/{a.tag}/MaxTubeTV_{a.name}"
     for abi in ABIS + ["universal"]:
         must((dist / f"MaxTubeTV_{a.name}_{abi}.apk").is_file(), f"MaxTubeTV_{a.name}_{abi}.apk missing")
+    # Cloudflare copy first (owner 2026-12-11: GitHub downloads are slow in Bangladesh), GitHub as the fallback;
+    # the updater takes the first link that gives a whole APK.
+    fast = f"{a.mirror.rstrip('/')}/dl/{a.tag}/MaxTubeTV_{a.name}" if a.mirror else ""
+    both = lambda suffix: ([f"{fast}{suffix}"] if fast else []) + [f"{base}{suffix}"]
     package = {"downloadUrl": f"{base}_universal.apk",
-               "downloadUrlList": [f"{base}_universal.apk"]}
+               "downloadUrlList": both("_universal.apk")}
     for abi in ABIS:
-        package[f"downloadUrlList_{abi}"] = [f"{base}_{abi}.apk"]
+        package[f"downloadUrlList_{abi}"] = both(f"_{abi}.apk")
     out = {"package": package}
     for version, entry in upstream.items():
         if version == "package" or not isinstance(entry, dict) or "versionCode" not in entry:
@@ -218,6 +223,7 @@ def main():
     m.add_argument("--code", type=int, required=True)
     m.add_argument("--repo", required=True)
     m.add_argument("--out", required=True)
+    m.add_argument("--mirror", default=MIRROR)
     a = ap.parse_args()
     if a.cmd == "patch":
         must(0 <= a.rev <= 99, "rev must be 0..99")

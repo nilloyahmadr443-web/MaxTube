@@ -1,7 +1,10 @@
 // MaxTube's public download page (Bangla), like Cloner's.
 //   /              the page: newest version, size, what's new, big download link, install steps
-//   /MaxTube.apk   redirects to the newest release's MaxTube.apk on GitHub (the auto build publishes it)
-//   /MaxTube-TV.apk  redirects to the newest MaxTube TV universal APK (link from maxtube_tv.json on main)
+//   /MaxTube.apk   redirects to /dl/<newest tag>/MaxTube.apk (the auto build publishes it on GitHub)
+//   /MaxTube-TV.apk  redirects to /dl/<tag>/<file> of the newest MaxTube TV universal APK (maxtube_tv.json on main)
+//   /dl/<tag>/<file>  the APK of that GitHub release, served by Cloudflare (owner 2026-12-11: downloads straight from
+//                  GitHub were slow in Bangladesh). The file of a tag never changes, so it is cached for a year
+//                  (Workers Caching, wrangler.toml [cache]); only the first download per Cloudflare site reads GitHub.
 //   /logo.png      the app icon
 // Version info comes from the newest release's maxtube.json (cached 10 minutes).
 import { LOGO } from "./logo.js";
@@ -11,6 +14,30 @@ const APK = `https://github.com/${REPO}/releases/latest/download/MaxTube.apk`;
 const MANIFEST = `https://github.com/${REPO}/releases/latest/download/maxtube.json`;
 const TV_MANIFEST = `https://raw.githubusercontent.com/${REPO}/main/maxtube_tv.json`;
 const BN = "০১২৩৪৫৬৭৮৯";
+const TAG = /^(tv-)?v[0-9][0-9A-Za-z.-]{0,40}$/;
+const FILE = /^MaxTube[0-9A-Za-z_.-]{0,60}\.apk$/;
+const NOSTORE = { "cache-control": "no-store" };
+
+// /dl/<tag>/<file>: the release file, streamed from GitHub and cached by Cloudflare for a year.
+async function releaseFile(tag, file) {
+  const up = await fetch(`https://github.com/${REPO}/releases/download/${tag}/${file}`, { redirect: "follow" });
+  if (!up.ok || !up.body) return new Response("Not found", { status: 404, headers: NOSTORE });
+  const h = {
+    "content-type": "application/vnd.android.package-archive",
+    "content-disposition": `attachment; filename="${file}"`,
+    "cache-control": "public, max-age=31536000, immutable",
+    "x-content-type-options": "nosniff",
+  };
+  const len = up.headers.get("content-length");
+  if (len) h["content-length"] = len;
+  return new Response(up.body, { status: 200, headers: h });
+}
+
+// A GitHub release link of this repo -> our cached /dl/ path (else the link itself).
+function viaDl(url, base) {
+  const m = String(url || "").match(new RegExp(`^https://github\\.com/${REPO}/releases/download/([^/]+)/([^/]+)$`));
+  return m && TAG.test(m[1]) && FILE.test(m[2]) ? new URL(`/dl/${m[1]}/${m[2]}`, base).toString() : url;
+}
 const bn = (s) => String(s).replace(/[0-9]/g, (d) => BN[d]);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -24,7 +51,9 @@ async function latest() {
       if (name === "package" || !e || !Number.isInteger(e.versionCode)) continue;
       if (!best || e.versionCode > best.code) best = { name, code: e.versionCode, notes: Array.isArray(e.changelog) ? e.changelog : [] };
     }
-    return { ...(best || {}), size: m.package?.downloadSize || 0 };
+    const link = (m.package?.downloadUrlList || []).find((u) => typeof u === "string" && /\/(v[^/]+)\/MaxTube\.apk$/.test(u)) || "";
+    const tag = (link.match(/\/(v[^/]+)\/MaxTube\.apk$/) || [])[1] || "";
+    return { ...(best || {}), size: m.package?.downloadSize || 0, tag: TAG.test(tag) ? tag : "" };
   } catch {
     return {};
   }
@@ -91,13 +120,20 @@ const SEC = { "x-content-type-options": "nosniff", "referrer-policy": "no-referr
 export default {
   async fetch(req) {
     const { pathname } = new URL(req.url);
+    const dl = pathname.match(/^\/dl\/([^/]+)\/([^/]+)$/);
+    if (dl) {
+      if (!TAG.test(dl[1]) || !FILE.test(dl[2])) return new Response("Not found", { status: 404, headers: NOSTORE });
+      return releaseFile(dl[1], dl[2]);
+    }
     if (pathname === "/MaxTube.apk" || pathname === "/maxtube.apk" || pathname === "/download") {
-      return new Response(null, { status: 302, headers: { location: APK, "cache-control": "no-store" } });
+      const v = await latest();
+      const to = v.tag ? new URL(`/dl/${v.tag}/MaxTube.apk`, req.url).toString() : APK;
+      return new Response(null, { status: 302, headers: { location: to, ...NOSTORE } });
     }
     if (pathname === "/MaxTube-TV.apk" || pathname === "/tv") {
       const tv = await tvLatest();
-      if (tv.url) return new Response(null, { status: 302, headers: { location: tv.url, "cache-control": "no-store" } });
-      return Response.redirect(new URL("/", req.url).toString(), 302);
+      if (tv.url) return new Response(null, { status: 302, headers: { location: viaDl(tv.url, req.url), ...NOSTORE } });
+      return new Response(null, { status: 302, headers: { location: new URL("/", req.url).toString(), ...NOSTORE } });
     }
     if (pathname === "/logo.png" || pathname === "/favicon.ico") {
       const bin = Uint8Array.from(atob(LOGO), (c) => c.charCodeAt(0));
@@ -112,6 +148,6 @@ export default {
         },
       });
     }
-    return Response.redirect(new URL("/", req.url).toString(), 302);
+    return new Response(null, { status: 302, headers: { location: new URL("/", req.url).toString(), ...NOSTORE } });
   },
 };

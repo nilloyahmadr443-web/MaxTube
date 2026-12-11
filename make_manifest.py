@@ -28,6 +28,7 @@ def main():
     ap.add_argument("--code", type=int, required=True)
     ap.add_argument("--repo", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--mirror", default="https://maxtube.nilloyahmadr443.workers.dev")
     a = ap.parse_args()
 
     upstream = {}
@@ -44,7 +45,9 @@ def main():
     apk = dist / "MaxTube.apk"
     if not apk.is_file():
         raise SystemExit(f"MaxTube.apk is missing from {dist}")
-    url = [f"{base}/MaxTube.apk"]
+    # Cloudflare copy first (owner 2026-12-11: GitHub downloads are slow in Bangladesh): the site Worker serves
+    # /dl/<tag>/MaxTube.apk from Cloudflare's cache; GitHub stays second, the updater falls back to it.
+    url = ([f"{a.mirror.rstrip('/')}/dl/{a.tag}/MaxTube.apk"] if a.mirror else []) + [f"{base}/MaxTube.apk"]
     size = apk.stat().st_size
     package = {"downloadUrlList": url, "downloadSize": size}
     for abi in ABIS:

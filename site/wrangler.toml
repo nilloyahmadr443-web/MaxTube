@@ -2,3 +2,8 @@ name = "maxtube"
 main = "src/index.js"
 compatibility_date = "2026-11-01"
 workers_dev = true
+
+# Workers Caching (owner 2026-12-11: fast APK downloads in Bangladesh). Only responses that say
+# "public, max-age" are kept: /dl/<tag>/<file> for a year, the page 5 minutes; redirects are no-store.
+[cache]
+enabled = true

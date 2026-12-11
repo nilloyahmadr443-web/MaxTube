@@ -146,6 +146,9 @@ jobs:
           } > notes.md
           gh release create "$ours" dist/* --repo "$GITHUB_REPOSITORY" --title "MaxTube $NAME" \
             --notes-file notes.md --latest="$LATEST"
+          # Fill Cloudflare's copy now (site/ Worker /dl/), so the first phone doesn't wait for GitHub
+          curl -fsS -o /dev/null --retry 3 --max-time 300 "https://maxtube.nilloyahmadr443.workers.dev/dl/$ours/MaxTube.apk" \
+            || echo "::warning::Cloudflare copy not filled (phones fall back to GitHub)"
 
   # MaxTube TV (owner 2026-12-10): the same for MeeTube TV (yashoncode/meetube-tv, tags tv-vX.Y.Z).
   # Release tv-vX.Y.Z-mN (never marked "latest", so phones keep getting MaxTube.apk) with the TV APKs;
@@ -254,6 +257,10 @@ jobs:
           } > notes.md
           gh release create "$ours" dist/*.apk --repo "$GITHUB_REPOSITORY" --title "MaxTube TV $NAME" \
             --notes-file notes.md --latest=false
+          for f in universal arm64-v8a armeabi-v7a; do
+            curl -fsS -o /dev/null --retry 3 --max-time 300 "https://maxtube.nilloyahmadr443.workers.dev/dl/$ours/MaxTubeTV_${NAME}_$f.apk" \
+              || echo "::warning::Cloudflare copy of $f not filled"
+          done
           # the TVs' in-app updater reads maxtube_tv.json from main
           git config user.name "nilloyahmadr443-web"
           git config user.email "nilloyahmadr443-web@users.noreply.github.com"
