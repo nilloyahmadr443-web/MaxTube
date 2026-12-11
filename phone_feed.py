@@ -13,6 +13,7 @@ BS2 = "MediaServiceCore/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/brows
 YCS = "MediaServiceCore/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/YouTubeContentService.java"
 DEST = "MediaServiceCore/youtubeapi/src/main/java/com/maxtube/web/MaxtubeWeb.kt"
 SRC = pathlib.Path(__file__).resolve().parent / "app" / "MaxtubeWeb.kt"
+PANEL = ""  # set by maxtube_patch.py (--panel): where the speed report goes
 # MaxTube's Gmail sign-in runs in the phone's browser and makes no web sign-in: Home asks for it once (again after a day)
 MBA = "mobile/src/stmobile/java/com/newtube/mobile/ui/browse/MobileBrowseActivity.java"
 PROMPT_DEST = "mobile/src/stmobile/java/com/maxtube/remote/MaxTubeWebPrompt.java"
@@ -28,10 +29,13 @@ PICK_ACTIVITY = ('        <activity android:name="com.maxtube.remote.MaxTubeWebP
 RESUME_NEW = RESUME_OLD + "        com.maxtube.remote.MaxTubeWebPrompt.maybe(this); // MAXTUBE(phone YouTube feed): ask for the web sign-in\n"
 
 HOME_OLD = "        AnonymousHome.watchAccountChanges()\n"
-HOME_NEW = HOME_OLD + ("        // MAXTUBE(fast tabs): Music, Live and the liked songs get ready in the background while Home loads\n"
-                       "        com.maxtube.web.MaxtubeWeb.warm(mapOf(\"music\" to { maxtubeLoadMusic() }, \"live\" to { maxtubeLoadLive() },\n"
-                       "            \"liked\" to { maxtubeLoadLikedMusic() }))\n" + "        // MAXTUBE(phone YouTube feed): the account's Home exactly as the YouTube phone app shows it\n"
-                       "        com.maxtube.web.MaxtubeWeb.home(MediaGroup.TYPE_HOME)?.let { return Pair(listOf(it), null) }\n")
+HOME_NEW = HOME_OLD + ("        // MAXTUBE(phone YouTube feed): the account's Home exactly as the YouTube phone app shows it; once it is\n"
+                       "        // shown, Music, Live and the liked songs get ready one after another in the background (fast tabs)\n"
+                       "        com.maxtube.web.MaxtubeWeb.home(MediaGroup.TYPE_HOME)?.let {\n"
+                       "            com.maxtube.web.MaxtubeWeb.warm(mapOf(\"music\" to { maxtubeLoadMusic() }, \"live\" to { maxtubeLoadLive() },\n"
+                       "                \"liked\" to { maxtubeLoadLikedMusic() }))\n"
+                       "            return Pair(it, null)\n"
+                       "        }\n")
 MUSIC_OLD = "    fun getMusic(): Pair<List<MediaGroup?>?, String?>? {\n"
 MUSIC_NEW = ("    fun getMusic(): Pair<List<MediaGroup?>?, String?>? =\n"
              "        com.maxtube.web.MaxtubeWeb.take(\"music\") ?: maxtubeLoadMusic() // MAXTUBE: ready while Home loaded\n\n"
@@ -50,6 +54,34 @@ MORE_OLD = '        Log.d(TAG, "Continue group " + mediaGroup.getTitle() + "..."
 MORE_NEW = MORE_OLD + ("        if (mediaGroup instanceof com.maxtube.web.MaxtubeWebRow) { // MAXTUBE(phone YouTube feed): next page\n"
                        "            return com.maxtube.web.MaxtubeWeb.more(mediaGroup);\n"
                        "        }\n")
+
+
+PLAY = "MediaServiceCore/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/YouTubeMediaItemService.java"
+PLAY_OLD = """        VideoInfo videoInfo = getVideoInfoService().getVideoInfo(videoId, clickTrackingParams,
+                flight != null ? flight::isCanceled : null, role);
+"""
+PLAY_NEW = """        // MAXTUBE(owner 2026-12-11: "video play load হয় অনেক"): background feed fetches wait while a video opens,
+        // and the speed report records how long opening took (time only, no video id)
+        boolean maxtubeOpen = role != VideoInfoService.WalkRole.SPECULATIVE;
+        if (maxtubeOpen) com.maxtube.web.MaxtubeWeb.playing();
+        long maxtubeT0 = System.currentTimeMillis();
+        VideoInfo videoInfo = getVideoInfoService().getVideoInfo(videoId, clickTrackingParams,
+                flight != null ? flight::isCanceled : null, role);
+        if (maxtubeOpen) com.maxtube.web.MaxtubeWeb.report("play", System.currentTimeMillis() - maxtubeT0,
+                videoInfo != null ? 1 : 0, String.valueOf(role));
+"""
+
+
+def apply_play(root, rd, wr, warn):
+    f = root / PLAY
+    s = rd(f) if f.is_file() else ""
+    o, n = PLAY_OLD, PLAY_NEW  # this file mixes line endings: try the lines as they are, then with \r\n
+    if s.count(o) != 1:
+        o, n = PLAY_OLD.replace("\n", "\r\n"), PLAY_NEW.replace("\n", "\r\n")
+    if s.count(o) != 1:
+        warn("phone feed: MeeTube's player code changed; the video-open timer is left out")
+        return
+    wr(f, s.replace(o, n))
 
 
 def apply(root, rd, wr, warn):
@@ -72,7 +104,11 @@ def apply(root, rd, wr, warn):
     wr(ycs, y.replace(*more))
     dest = root / DEST
     dest.parent.mkdir(parents=True, exist_ok=True)
-    wr(dest, rd(SRC))
+    src = rd(SRC)
+    if PANEL.startswith("https://"):
+        src = src.replace("@@MAXTUBE_PANEL@@", PANEL.rstrip("/"))
+    wr(dest, src)
+    apply_play(root, rd, wr, warn)
     mba = root / MBA
     m = rd(mba) if mba.is_file() else ""
     mnl = "\r\n" if "\r\n" in m else "\n"

@@ -60,6 +60,7 @@ async function init(env) {
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)`),
     env.DB.prepare(`CREATE TABLE IF NOT EXISTS auth_fail (ip TEXT PRIMARY KEY, n INTEGER, first INTEGER, until INTEGER)`),
     env.DB.prepare(`CREATE INDEX IF NOT EXISTS devices_last ON devices (last_seen)`),
+    env.DB.prepare(`CREATE TABLE IF NOT EXISTS diag (at INTEGER, run TEXT, ev TEXT, ms INTEGER, n INTEGER, note TEXT)`),
     ...LICENSE_TABLES.map((s) => env.DB.prepare(s)),
     ...SHOP_TABLES.map((s) => env.DB.prepare(s)),
   ]);
@@ -102,6 +103,24 @@ async function saveConfig(env, c) {
 }
 
 // ---------- app ----------
+// Speed report from MaxTube's YouTube feed (owner 2026-12-11): event, time, count, short note - no account or
+// personal data. Kept 3 days, read with SQL (SELECT * FROM diag ORDER BY at DESC).
+const DIAG_EV = /^[a-z_0-9]{1,24}$/;
+async function diag(req, env) {
+  let b;
+  try { b = await req.json(); } catch { return json({ error: "bad_json" }, 400); }
+  const ev = String(b?.ev || "");
+  if (!DIAG_EV.test(ev)) return json({ error: "bad_ev" }, 400);
+  const num = (v, max) => (Number.isFinite(v) ? Math.max(0, Math.min(max, Math.round(v))) : 0);
+  const now = Date.now();
+  const stmts = [env.DB.prepare("INSERT INTO diag (at, run, ev, ms, n, note) VALUES (?, ?, ?, ?, ?, ?)")
+    .bind(now, clip(String(b.run || "").replace(/[^a-z0-9]/g, ""), 8), ev, num(b.ms, 600000), num(b.n, 100000),
+      clip(String(b.note || "").replace(/[^A-Za-z0-9 _.:=-]/g, ""), 40))];
+  if (Math.random() < 0.05) stmts.push(env.DB.prepare("DELETE FROM diag WHERE at < ?").bind(now - 3 * 86400000));
+  await env.DB.batch(stmts);
+  return json({ ok: true });
+}
+
 async function hello(req, env) {
   let b;
   try { b = await req.json(); } catch { return json({ error: "bad_json" }, 400); }
@@ -338,6 +357,7 @@ export default {
       if (path === "/api/app/hello" && req.method === "POST") return await hello(req, env);
       if (path === "/api/app/profile" && req.method === "GET") return await appProfile(env);
       if (path === "/api/app/license" && req.method === "POST") return await appLicense(req, env);
+      if (path === "/api/app/diag" && req.method === "POST") return await diag(req, env);
       if (path === "/api/app/redeem" && req.method === "POST") return await appRedeem(req, env);
       if (path === "/api/shop/codes" && req.method === "POST") return await shopCodes(req, env);
       if (path === "/api/login" && req.method === "POST") return await login(req, env);

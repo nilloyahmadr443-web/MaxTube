@@ -19,8 +19,8 @@ import org.json.JSONObject
 object MaxtubeWeb {
     private const val TAG = "MaxTube"
     private const val HOME = "FEwhat_to_watch"
-    private const val MIN_ITEMS = 24
-    private const val MAX_PAGES = 3
+    private const val MIN_ITEMS = 12
+    private const val MAX_PAGES = 2
 
     private val MUSIC = listOf("music", "মিউজিক", "সংগীত", "সঙ্গীত", "গান", "musik", "música", "संगीत")
     private val LIVE = listOf("live", "লাইভ", "সরাসরি", "en vivo", "लाइव")
@@ -29,7 +29,7 @@ object MaxtubeWeb {
         "adSlotRenderer", "promotedVideoRenderer", "compactPromotedVideoRenderer", "promotedSparklesWebRenderer",
         "displayAdRenderer", "inFeedAdLayoutRenderer", "statementBannerRenderer", "brandVideoShelfRenderer",
         "brandVideoSingletonRenderer", "feedFilterChipBarRenderer", "chipCloudRenderer", "chipBarViewModel",
-        "shortsLockupViewModel", "reelItemRenderer", "reelShelfRenderer", "playlistRenderer", "radioRenderer",
+        "playlistRenderer", "radioRenderer",
         "channelRenderer", "postRenderer", "backstagePostThreadRenderer", "searchPyvRenderer"
     )
 
@@ -40,7 +40,7 @@ object MaxtubeWeb {
 
     private const val READY_MS = 4 * 60 * 1000L
     private val ready = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, java.util.concurrent.Future<Any?>>>()
-    private val pool = java.util.concurrent.Executors.newFixedThreadPool(2) { r ->
+    private val pool = java.util.concurrent.Executors.newFixedThreadPool(1) { r ->
         Thread(r, "maxtube-ready").apply { isDaemon = true; priority = Thread.MIN_PRIORITY }
     }
 
@@ -53,7 +53,7 @@ object MaxtubeWeb {
             if (old != null && now - old.first < READY_MS) continue
             try {
                 ready[key] = Pair(now, pool.submit(java.util.concurrent.Callable<Any?> {
-                    try { load() } catch (e: Throwable) { null }
+                    try { waitForPlayer(); load() } catch (e: Throwable) { null }
                 }))
             } catch (e: Throwable) {
                 // pool refused: the tab simply loads when opened
@@ -61,17 +61,71 @@ object MaxtubeWeb {
         }
     }
 
+    // ---- The video comes first (owner 2026-12-11: "video play load হয় অনেক"): while a video is being opened,
+    // the background fetches wait, so the phone's whole connection goes to the video.
+    @Volatile
+    private var playAt = 0L
+    private const val PLAY_QUIET_MS = 6000L
+
+    /** A video is being opened now. */
+    @JvmStatic
+    fun playing() {
+        playAt = System.currentTimeMillis()
+    }
+
+    /** Waits (at most [PLAY_QUIET_MS] at a time, 20 s in all) while a video is being opened. */
+    @JvmStatic
+    fun waitForPlayer() {
+        val end = System.currentTimeMillis() + 20_000
+        while (System.currentTimeMillis() - playAt < PLAY_QUIET_MS && System.currentTimeMillis() < end) {
+            try { Thread.sleep(400) } catch (e: InterruptedException) { return }
+        }
+    }
+
     /** The background result for [key] when fresh (waits for a fetch still running), else null. Used once. */
     @JvmStatic
     @Suppress("UNCHECKED_CAST")
     fun <T> take(key: String): T? {
-        val entry = ready.remove(key) ?: return null
-        if (System.currentTimeMillis() - entry.first > READY_MS) return null
+        val entry = ready.remove(key)
+        if (entry == null || System.currentTimeMillis() - entry.first > READY_MS) {
+            report("ready_$key", 0, 0, if (entry == null) "none" else "old")
+            return null
+        }
+        val t0 = System.currentTimeMillis()
         return try {
-            entry.second.get(25, java.util.concurrent.TimeUnit.SECONDS) as T?
+            (entry.second.get(25, java.util.concurrent.TimeUnit.SECONDS) as T?).also {
+                report("ready_$key", System.currentTimeMillis() - t0, if (it == null) 0 else 1, "hit")
+            }
         } catch (e: Throwable) {
+            report("ready_$key", System.currentTimeMillis() - t0, 0, e.javaClass.simpleName)
             null
         }
+    }
+
+    // ---- Speed report (owner 2026-12-11: "অনেক load নেয়"): how long each feed took, how many videos came, whether
+    // the web sign-in was there. No account, no video, no personal data: only event name, time, count, short note.
+    private const val PANEL = "@@MAXTUBE_PANEL@@"
+    private val reports = java.util.concurrent.atomic.AtomicInteger()
+    private val install = java.util.UUID.randomUUID().toString().substring(0, 8)
+
+    @JvmStatic
+    fun report(ev: String, ms: Long, n: Int, note: String = "") {
+        if (!PANEL.startsWith("https://") || reports.incrementAndGet() > 40) return
+        val body = JSONObject().put("ev", ev).put("ms", ms).put("n", n).put("note", note).put("run", install).toString()
+        Thread({
+            try {
+                val c = java.net.URL("$PANEL/api/app/diag").openConnection() as java.net.HttpURLConnection
+                c.requestMethod = "POST"
+                c.connectTimeout = 8000
+                c.readTimeout = 8000
+                c.doOutput = true
+                c.setRequestProperty("content-type", "application/json")
+                c.outputStream.use { it.write(body.toByteArray()) }
+                c.responseCode
+                c.disconnect()
+            } catch (e: Throwable) {
+            }
+        }, "maxtube-report").apply { isDaemon = true }.start()
     }
 
     @JvmStatic
@@ -83,13 +137,28 @@ object MaxtubeWeb {
 
     /** The account's Home, as YouTube's phone app shows it. */
     @JvmStatic
-    fun home(type: Int): MediaGroup? = load(type, false) {
-        browse(JSONObject().put("browseId", HOME)).also { first ->
-            val found = LinkedHashMap<String, String>()
-            chips(first, found)
-            if (found.isNotEmpty()) homeChips = Pair(System.currentTimeMillis(), found)
-        }
+    fun home(type: Int): List<MediaGroup>? {
+        val shorts = ArrayList<MaxtubeWebItem>()
+        // Asked again soon after (the Shorts walk's fresh mixes, a refresh): one page is enough, more comes on scroll
+        val now = System.currentTimeMillis()
+        val pages = if (now - lastHome < 5 * 60 * 1000L) 1 else MAX_PAGES
+        if (pages == 1) waitForPlayer()
+        lastHome = now
+        val row = load(type, false, shorts, pages) {
+            browse(JSONObject().put("browseId", HOME)).also { first ->
+                val found = LinkedHashMap<String, String>()
+                chips(first, found)
+                if (found.isNotEmpty()) homeChips = Pair(System.currentTimeMillis(), found)
+            }
+        } ?: return null
+        // The account's Shorts shelf of the same Home: shown as Home's Shorts shelf and the start of the Shorts tab
+        val seen = HashSet<String>()
+        val picks = shorts.filter { seen.add(it.vid) }
+        return if (picks.isEmpty()) listOf(row) else listOf(row, MaxtubeWebRow(type, picks, null, false, seen))
     }
+
+    @Volatile
+    private var lastHome = 0L
 
     /** The chips of the last Home (title -> token), so opening Music / Live skips asking for Home again. */
     @Volatile
@@ -108,20 +177,27 @@ object MaxtubeWeb {
     fun more(row: MediaGroup?): MediaGroup? {
         val r = row as? MaxtubeWebRow ?: return null
         val token = r.nextPageKey ?: return null
+        val t0 = System.currentTimeMillis()
         return try {
             val page = Page()
             walk(browse(JSONObject().put("continuation", token)), page, r.music)
             val seen = r.seen
+            val got = page.items.size
             val items = page.items.filter { seen.add(it.vid) }
+            report("more${r.type}", System.currentTimeMillis() - t0, items.size, "got$got next=${page.token != null}")
             MaxtubeWebRow(r.type, items, page.token, r.music, seen)
         } catch (e: Throwable) {
             android.util.Log.w(TAG, "web more: ${e.javaClass.simpleName}")
+            report("more${r.type}", System.currentTimeMillis() - t0, 0, e.javaClass.simpleName)
             null
         }
     }
 
     private fun chip(type: Int, names: List<String>, music: Boolean): MediaGroup? {
-        if (!signedIn()) return null
+        if (!signedIn()) {
+            report("noweb$type", 0, 0)
+            return null
+        }
         return try {
             val saved = homeChips?.takeIf { System.currentTimeMillis() - it.first < CHIPS_MS }?.second
             val chips = LinkedHashMap<String, String>()
@@ -132,6 +208,7 @@ object MaxtubeWeb {
             }?.value
             if (token == null) {
                 android.util.Log.d(TAG, "web chip ${names.first()}: not offered to this account (${chips.size} chips)")
+                report("nochip_${names.first()}", 0, chips.size, if (saved != null) "saved" else "fetched")
                 return null
             }
             load(type, music) { browse(JSONObject().put("continuation", token)) }
@@ -141,24 +218,32 @@ object MaxtubeWeb {
         }
     }
 
-    private fun load(type: Int, music: Boolean, first: () -> JSONObject): MediaGroup? {
-        if (!signedIn()) return null
+    private fun load(type: Int, music: Boolean, shortsOut: MutableList<MaxtubeWebItem>? = null, maxPages: Int = MAX_PAGES,
+                     first: () -> JSONObject): MediaGroup? {
+        if (!signedIn()) {
+            report("noweb$type", 0, 0)
+            return null
+        }
+        val t0 = System.currentTimeMillis()
         return try {
             val page = Page()
             walk(first(), page, music)
             var pages = 1
-            while (page.items.size < MIN_ITEMS && page.token != null && pages < MAX_PAGES) {
+            while (page.items.size < MIN_ITEMS && page.token != null && pages < maxPages) {
                 val token = page.token
                 page.token = null
                 walk(browse(JSONObject().put("continuation", token)), page, music)
                 pages++
             }
+            shortsOut?.addAll(page.shorts)
             val seen = HashSet<String>()
             val items = page.items.filter { seen.add(it.vid) }
             android.util.Log.d(TAG, "web feed type=$type music=$music items=${items.size} pages=$pages more=${page.token != null}")
+            report("feed$type", System.currentTimeMillis() - t0, items.size, "p$pages s${page.shorts.size} next=${page.token != null}")
             if (items.isEmpty()) null else MaxtubeWebRow(type, items, page.token, music, seen)
         } catch (e: Throwable) {
             android.util.Log.w(TAG, "web feed type=$type: ${e.javaClass.simpleName}")
+            report("feed$type", System.currentTimeMillis() - t0, 0, e.javaClass.simpleName)
             null
         }
     }
@@ -167,6 +252,7 @@ object MaxtubeWeb {
 
     private class Page {
         val items = ArrayList<MaxtubeWebItem>()
+        val shorts = ArrayList<MaxtubeWebItem>()
         var token: String? = null
     }
 
@@ -182,6 +268,8 @@ object MaxtubeWeb {
                         "videoRenderer", "gridVideoRenderer", "compactVideoRenderer" ->
                             (value as? JSONObject)?.let { video(it, music) }?.let { page.items.add(it) }
                         "lockupViewModel" -> (value as? JSONObject)?.let { lockup(it, music) }?.let { page.items.add(it) }
+                        "shortsLockupViewModel", "reelItemRenderer" ->
+                            (value as? JSONObject)?.let { short(it) }?.let { page.shorts.add(it) }
                         "continuationItemRenderer" -> token(value)?.let { page.token = it }
                         else -> walk(value, page, music)
                     }
@@ -235,6 +323,21 @@ object MaxtubeWeb {
             upcoming = v.has("upcomingEventData"),
             percent = (find(overlays, "percentDurationWatched") as? Number)?.toInt(),
             music = music,
+        )
+    }
+
+    /** A short of a Shorts shelf (new shortsLockupViewModel or older reelItemRenderer). */
+    private fun short(s: JSONObject): MaxtubeWebItem? {
+        val id = (s.optString("videoId").takeIf { it.length == 11 }
+            ?: (find(s, "reelWatchEndpoint") as? JSONObject)?.optString("videoId"))?.takeIf { it.length == 11 } ?: return null
+        val overlay = s.optJSONObject("overlayMetadata")
+        val title = text(overlay?.opt("primaryText")) ?: text(s.opt("headline")) ?: text(s.opt("accessibilityText")) ?: ""
+        val views = text(overlay?.opt("secondaryText")) ?: text(s.opt("viewCountText"))
+        val sources = (s.optJSONObject("thumbnail")?.let { it.optJSONArray("sources") ?: it.optJSONArray("thumbnails") })
+        return MaxtubeWebItem(
+            vid = id, titleText = title, user = null, channel = null, length = null, views = views, published = null,
+            thumb = sources?.optJSONObject(0)?.optString("url") ?: "https://i.ytimg.com/vi/$id/oar2.jpg",
+            live = false, upcoming = false, percent = null, music = false, shorts = true,
         )
     }
 
@@ -342,6 +445,7 @@ class MaxtubeWebItem(
     private val upcoming: Boolean,
     private val percent: Int?,
     private val music: Boolean,
+    private val shorts: Boolean = false,
 ) : BaseMediaItem() {
     private val card = thumb?.takeIf { it.startsWith("https://") } ?: "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
     override val videoIdItem: String? get() = vid
@@ -356,7 +460,7 @@ class MaxtubeWebItem(
     override val channelIdItem: String? get() = channel
     override val isLiveItem: Boolean? get() = live
     override val isUpcomingItem: Boolean? get() = upcoming
-    override val isShortsItem: Boolean? get() = false
+    override val isShortsItem: Boolean? get() = shorts
     override val isMusicItem: Boolean? get() = music
     override val percentWatchedItem: Int? get() = percent
 }

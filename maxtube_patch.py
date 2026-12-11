@@ -698,6 +698,7 @@ def main():
         patch_home_tabs(root)
         channel_tabs.apply(root, rd, wr, warn)
         personal_feed.apply(root, rd, wr, warn)
+        phone_feed.PANEL = a.panel
         phone_feed.apply(root, rd, wr, warn)
         patch_theme(root)
         patch_buffer(root)
