@@ -1,0 +1,219 @@
+"""MaxTube look like the official app (owner 2026-12-11, from his screen recording of YouTube):
+
+* Opening the app: after the logo, a small ▶ with a thin line beside it that fills red while Home loads
+  (LaunchSplash style LINE, the default for everyone; still a choice in Settings > Launch animation).
+* Pull to refresh: the cards stay on screen (a playing preview keeps playing) with only the small spinner
+  over them, and the new cards replace them in one go - no empty page with grey placeholders in between.
+"""
+
+LINE_CLASS = r'''
+    /** MAXTUBE(launch line): YouTube-style opening, a small play with a thin line filling red. */
+    public static final int LINE = 6;
+    private static final String STYLE_MX = "style_mx";
+    private static LaunchLine sLine;
+
+    private static void playLine(Activity activity) {
+        LaunchLine line = new LaunchLine(activity);
+        line.setBackgroundColor(ContextCompat.getColor(activity, R.color.mobile_color_background));
+        line.setClickable(true); // nothing under it takes a tap before it is gone
+        ((ViewGroup) activity.getWindow().getDecorView()).addView(line,
+                new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        sLine = line;
+        line.start();
+        line.postDelayed(LaunchSplash::ready, 2500); // Home slow: the skeleton takes over
+    }
+
+    /** Home's first cards are on screen: the line fills up and leaves. Any thread. */
+    public static void ready() {
+        LaunchLine line = sLine;
+        if (line == null) {
+            return;
+        }
+        sLine = null;
+        line.post(line::finish);
+    }
+
+    private static final class LaunchLine extends android.view.View {
+        private final android.graphics.Paint mPaint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path mPlay = new android.graphics.Path();
+        private final float mDp;
+        private final int mInk;
+        private final int mTrack;
+        private float mGrow;
+        private float mFill;
+        private long mStart;
+        private boolean mFinishing;
+
+        LaunchLine(Context context) {
+            super(context);
+            mDp = context.getResources().getDisplayMetrics().density;
+            int bg = ContextCompat.getColor(context, R.color.mobile_color_background);
+            boolean dark = androidx.core.graphics.ColorUtils.calculateLuminance(bg) < 0.5;
+            mInk = dark ? 0xFFF1F1F1 : 0xFF0F0F0F;
+            mTrack = dark ? 0x40FFFFFF : 0x33000000;
+            mPaint.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+        }
+
+        void start() {
+            mStart = android.os.SystemClock.uptimeMillis();
+            android.animation.ValueAnimator grow = android.animation.ValueAnimator.ofFloat(0f, 1f).setDuration(300);
+            grow.setInterpolator(new android.view.animation.DecelerateInterpolator());
+            grow.addUpdateListener(a -> {
+                mGrow = (float) a.getAnimatedValue();
+                invalidate();
+            });
+            grow.start();
+            android.animation.ValueAnimator fill = android.animation.ValueAnimator.ofFloat(0f, 0.85f).setDuration(1800);
+            fill.setStartDelay(150);
+            fill.setInterpolator(new android.view.animation.DecelerateInterpolator(1.5f));
+            fill.addUpdateListener(a -> {
+                if (!mFinishing) {
+                    mFill = (float) a.getAnimatedValue();
+                    invalidate();
+                }
+            });
+            fill.start();
+        }
+
+        void finish() {
+            long wait = Math.max(0, 650 - (android.os.SystemClock.uptimeMillis() - mStart));
+            postDelayed(() -> {
+                mFinishing = true;
+                android.animation.ValueAnimator end = android.animation.ValueAnimator.ofFloat(mFill, 1f).setDuration(160);
+                end.addUpdateListener(a -> {
+                    mFill = (float) a.getAnimatedValue();
+                    invalidate();
+                });
+                end.start();
+                animate().alpha(0f).setStartDelay(150).setDuration(FADE_MS).setInterpolator(Motion.STANDARD)
+                        .withEndAction(() -> {
+                            if (getParent() instanceof ViewGroup) {
+                                ((ViewGroup) getParent()).removeView(this);
+                            }
+                        });
+            }, wait);
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas canvas) {
+            float d = mDp;
+            float len = (36 + 104 * mGrow) * d;
+            float tri = 10 * d;
+            float gap = 7 * d;
+            float x0 = (getWidth() - (tri + gap + len)) / 2f;
+            float cy = getHeight() / 2f;
+            mPlay.reset();
+            mPlay.moveTo(x0, cy - 5.5f * d);
+            mPlay.lineTo(x0 + tri, cy);
+            mPlay.lineTo(x0, cy + 5.5f * d);
+            mPlay.close();
+            mPaint.setStyle(android.graphics.Paint.Style.FILL);
+            mPaint.setColor(mInk);
+            canvas.drawPath(mPlay, mPaint);
+            float lx = x0 + tri + gap;
+            mPaint.setStyle(android.graphics.Paint.Style.STROKE);
+            mPaint.setStrokeWidth(2.5f * d);
+            mPaint.setColor(mTrack);
+            canvas.drawLine(lx, cy, lx + len, cy, mPaint);
+            if (mFill > 0f) {
+                mPaint.setColor(0xFFFF0033);
+                canvas.drawLine(lx, cy, lx + len * mFill, cy, mPaint);
+            }
+        }
+    }
+'''
+
+PREVIEW = '''<?xml version="1.0" encoding="utf-8"?>
+<!-- MAXTUBE(launch line): the Settings preview of the opening line. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp" android:height="96dp" android:viewportWidth="240" android:viewportHeight="240">
+    <path android:fillColor="#FF808080" android:pathData="M52,108 L74,120 L52,132 Z" />
+    <path android:strokeColor="#40808080" android:strokeWidth="6" android:strokeLineCap="round" android:pathData="M90,120 L190,120" />
+    <path android:strokeColor="#FFFF0033" android:strokeWidth="6" android:strokeLineCap="round" android:pathData="M90,120 L150,120" />
+</vector>
+'''
+
+
+def _edit(text, edits, warn, what):
+    for old, new in edits:
+        if text.count(old) != 1:
+            warn(what)
+            return None
+        text = text.replace(old, new)
+    return text
+
+
+def apply_launch_line(root, rd, wr, warn):
+    base = root / "mobile/src/stmobile"
+    ls = base / "java/com/newtube/mobile/ui/common/LaunchSplash.java"
+    ap = base / "java/com/newtube/mobile/ui/settings/AppPages.java"
+    lm = base / "java/com/newtube/mobile/LaunchMilestones.java"
+    if not (ls.is_file() and ap.is_file() and lm.is_file()):
+        warn("launch line: MeeTube's launch files moved; the old launch animation stays")
+        return
+    s = _edit(rd(ls), [
+        ("        return prefs(context).getInt(STYLE, GLASS_TILE);",
+         "        return prefs(context).getInt(STYLE_MX, LINE); // MAXTUBE: the line for everyone, a new key"),
+        ("        prefs(context).edit().putInt(STYLE, style).apply();",
+         "        prefs(context).edit().putInt(STYLE_MX, style).apply();"),
+        ("        if (style == OFF) {\n            return;\n        }\n",
+         "        if (style == OFF) {\n            return;\n        }\n"
+         "        if (style == LINE) {\n            playLine(activity);\n            return;\n        }\n"),
+    ], warn, "launch line: LaunchSplash changed; the old launch animation stays")
+    if s is None:
+        return
+    end = s.rstrip().rfind("}")
+    s = s[:end] + LINE_CLASS + "}\n"
+    a = _edit(rd(ap), [
+        ("                .option(context.getString(R.string.mobile_launch_glass_tile),",
+         "                .option(context.getString(R.string.maxtube_launch_line), context.getString(R.string.maxtube_launch_line_desc), R.drawable.maxtube_launch_line, com.newtube.mobile.ui.common.LaunchSplash.LINE)\n"
+         "                .option(context.getString(R.string.mobile_launch_glass_tile),"),
+        ("                96, Tiles.SPLASH, Tiles.SPLASH, Tiles.SPLASH, Tiles.SPLASH, Tiles.SPLASH, Tiles.SPLASH));",
+         "                96, Tiles.SPLASH, Tiles.SPLASH, Tiles.SPLASH, Tiles.SPLASH, Tiles.SPLASH, Tiles.SPLASH, Tiles.SPLASH));"),
+    ], warn, "launch line: Settings' launch list changed; the line works but is not listed")
+    m = _edit(rd(lm), [
+        ("    public static void onFeedSnapshotPainted(int sectionId, int items) {\n",
+         "    public static void onFeedSnapshotPainted(int sectionId, int items) {\n"
+         "        if (items > 0) com.newtube.mobile.ui.common.LaunchSplash.ready(); // MAXTUBE(launch line)\n"),
+        ("    public static void onFeedFreshBound(int sectionId, int items) {\n",
+         "    public static void onFeedFreshBound(int sectionId, int items) {\n"
+         "        if (items > 0) com.newtube.mobile.ui.common.LaunchSplash.ready(); // MAXTUBE(launch line)\n"),
+    ], warn, "launch line: LaunchMilestones changed; the line leaves after 2.5 s")
+    wr(ls, s)
+    if a:
+        wr(ap, a)
+    if m:
+        wr(lm, m)
+    wr(base / "res/drawable/maxtube_launch_line.xml", PREVIEW)
+    for d, name, desc in (("values", "Loading line", "A small play with a thin line filling red, like YouTube"),
+                          ("values-bn", "লোডিং লাইন", "YouTube-এর মতো ▶ চিহ্নের পাশে একটি সরু লাল লাইন")):
+        path = base / "res" / d / "maxtube_look.xml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        wr(path, '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
+                 f'    <string name="maxtube_launch_line">{name}</string>\n'
+                 f'    <string name="maxtube_launch_line_desc">{desc}</string>\n</resources>\n')
+
+
+def apply_refresh(root, rd, wr, warn):
+    f = root / "mobile/src/stmobile/java/com/newtube/mobile/ui/browse/MobileBrowseActivity.java"
+    if not f.is_file():
+        warn("refresh: MobileBrowseActivity moved; refresh shows the placeholders as before")
+        return
+    old = ("        if (mPresenter != null) {\n            mPresenter.refresh(false);\n"
+           "        } else {\n            mContentSwipe.setRefreshing(false);\n        }\n")
+    new = ("        if (mPresenter != null) {\n"
+           "            // MAXTUBE(refresh like YouTube): the cards stay with the small spinner over them; the\n"
+           "            // presenter's clear is skipped (keepScreenOnClear) and the new cards swap in at once.\n"
+           "            if (!mCurrentVideos.isEmpty() && !isDownloadsSectionShowing()) {\n"
+           "                mAwaitingFreshContent = true;\n"
+           "            }\n"
+           "            mPresenter.refresh(false);\n"
+           "        } else {\n            mContentSwipe.setRefreshing(false);\n        }\n")
+    t = _edit(rd(f), [(old, new)], warn, "refresh: refreshFeed changed; refresh shows the placeholders as before")
+    if t:
+        wr(f, t)
+
+
+def apply(root, rd, wr, warn):
+    apply_launch_line(root, rd, wr, warn)
+    apply_refresh(root, rd, wr, warn)

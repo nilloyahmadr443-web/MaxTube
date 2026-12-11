@@ -25,12 +25,15 @@ import java.io.OutputStream;
  * PackageInstaller, asking for no tap where Android allows it (Android 12+, once MaxTube is the app
  * that installed itself - so from the second update on). When Android still wants a confirmation
  * (the first time, or a phone that always asks), one notification "Tap to finish the update" opens it.
+ * Owner 2026-12-11: the Update tap in the app goes this way too (Play-Store-like: tap, download, done -
+ * no Xiaomi "checking package / unverified app" screens); a phone that refuses it gets the old installer.
  */
 public final class MaxTubeAutoInstall extends BroadcastReceiver {
     private static final String TAG = "MaxTubeAutoInstall";
     private static final String ACTION = "com.maxtube.app.AUTO_INSTALL_RESULT";
     private static final String CHANNEL_ID = "maxtube_auto_update";
     private static final int NOTIFICATION_ID = 0x4D5401;
+    private static final String EXTRA_APK = "maxtube_apk";
 
     /** @return true when the install was handed to Android */
     public static boolean install(Context context, String apkPath) {
@@ -61,7 +64,8 @@ public final class MaxTubeAutoInstall extends BroadcastReceiver {
                     }
                     session.fsync(out);
                 }
-                Intent result = new Intent(ACTION).setClass(context, MaxTubeAutoInstall.class);
+                Intent result = new Intent(ACTION).setClass(context, MaxTubeAutoInstall.class)
+                        .putExtra(EXTRA_APK, apk.getAbsolutePath());
                 int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
                 session.commit(PendingIntent.getBroadcast(context, id, result, flags).getIntentSender());
             }
@@ -81,6 +85,10 @@ public final class MaxTubeAutoInstall extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
+        if (Intent.ACTION_MY_PACKAGE_REPLACED.equals(intent.getAction())) {
+            notifyUpdated(context); // like the Play Store's "updated": one tap opens the new version
+            return;
+        }
         int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
             Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
@@ -99,6 +107,62 @@ public final class MaxTubeAutoInstall extends BroadcastReceiver {
             notifyConfirm(context, confirm);
         } else if (status != PackageInstaller.STATUS_SUCCESS) {
             Log.e(TAG, "install ended: " + status + " " + intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
+            // A phone whose own installer refuses MaxTube's session (some Xiaomi builds): the old way,
+            // the APK handed to the phone's installer, so an update never gets stuck. Not after Cancel.
+            if (status != PackageInstaller.STATUS_FAILURE_ABORTED
+                    && com.liskovsoft.sharedutils.helpers.Helpers.isAppInForeground()) {
+                openInstaller(context, intent.getStringExtra(EXTRA_APK));
+            }
+        }
+    }
+
+    /** The phone's own installer for {@code apkPath} (MeeTube's original route). @return true when opened */
+    public static boolean openInstaller(Context context, String apkPath) {
+        android.net.Uri uri = apkPath != null && new File(apkPath).isFile()
+                ? com.liskovsoft.sharedutils.helpers.FileHelpers.getFileUri(context, apkPath) : null;
+        if (uri == null) {
+            return false;
+        }
+        try {
+            context.startActivity(new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK));
+            return true;
+        } catch (Exception e) {
+            Log.e(TAG, "no installer: " + e);
+            return false;
+        }
+    }
+
+    private static void notifyUpdated(Context context) {
+        NotificationManagerCompat manager = NotificationManagerCompat.from(context);
+        manager.cancel(NOTIFICATION_ID); // the "tap to finish" one, if it was still there
+        Intent open = context.getPackageManager().getLaunchIntentForPackage(context.getPackageName());
+        if (open == null || !manager.areNotificationsEnabled()) {
+            return;
+        }
+        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        createChannel(context);
+        try {
+            manager.notify(NOTIFICATION_ID, new NotificationCompat.Builder(context, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_mobile_update)
+                    .setContentTitle(context.getString(R.string.maxtube_updated_title))
+                    .setContentText(context.getString(R.string.maxtube_updated_text))
+                    .setContentIntent(PendingIntent.getActivity(context, NOTIFICATION_ID, open,
+                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE))
+                    .setAutoCancel(true)
+                    .setTimeoutAfter(30 * 60_000L)
+                    .build());
+        } catch (SecurityException e) {
+            Log.w(TAG, "no notification: " + e);
+        }
+    }
+
+    private static void createChannel(Context context) {
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel channel = new NotificationChannel(CHANNEL_ID,
+                    context.getString(R.string.maxtube_auto_update_channel), NotificationManager.IMPORTANCE_HIGH);
+            context.getSystemService(NotificationManager.class).createNotificationChannel(channel);
         }
     }
 
@@ -107,11 +171,7 @@ public final class MaxTubeAutoInstall extends BroadcastReceiver {
         if (!manager.areNotificationsEnabled()) {
             return;
         }
-        if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel channel = new NotificationChannel(CHANNEL_ID,
-                    context.getString(R.string.maxtube_auto_update_channel), NotificationManager.IMPORTANCE_HIGH);
-            context.getSystemService(NotificationManager.class).createNotificationChannel(channel);
-        }
+        createChannel(context);
         PendingIntent tap = PendingIntent.getActivity(context, NOTIFICATION_ID, confirm,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         try {

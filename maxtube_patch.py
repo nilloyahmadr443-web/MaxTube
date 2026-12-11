@@ -21,6 +21,7 @@ import sys
 import channel_tabs
 import personal_feed
 import phone_feed
+import phone_look
 
 PACKAGE_OLD = 'applicationId "io.yash.meetube"'
 PACKAGE_NEW = 'applicationId "com.maxtube.app"'
@@ -366,20 +367,75 @@ def patch_auto_install(root):
     if m.count(end) != 1:
         warn("auto install: manifest changed; updates stay manual")
         return
-    m = m.replace(end, '        <!-- MAXTUBE(auto install): the result of an update MaxTube installed itself -->\n'
-                       '        <receiver android:name="com.newtube.mobile.update.MaxTubeAutoInstall" android:exported="false" />\n' + end)
+    m = m.replace(end, '        <!-- MAXTUBE(auto install): the result of an update MaxTube installed itself, and "updated" after it -->\n'
+                       '        <receiver android:name="com.newtube.mobile.update.MaxTubeAutoInstall" android:exported="false">\n'
+                       '            <intent-filter>\n'
+                       '                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />\n'
+                       '            </intent-filter>\n'
+                       '        </receiver>\n' + end)
+    # Owner 2026-12-11 ("Play Store-এর মতো: Update চাপবো, ডাউনলোড হবে, done"): the sheet's Install goes through
+    # MaxTube's own PackageInstaller session (no Xiaomi "checking package / unverified app" screens; from the second
+    # update on Android 12+ asks nothing), showing "Installing…"; a phone that refuses it gets the old installer.
+    ua = root / "mobile/src/stmobile/java/com/newtube/mobile/ui/update/MobileUpdateActivity.java"
+    u = rd(ua) if ua.is_file() else ""
+    u_edits = [
+        ("    private boolean mInstallerMissing;\n",
+         "    private boolean mInstallerMissing;\n"
+         "    /** MAXTUBE(one-tap update): MaxTube's own install is under way. */\n"
+         "    private boolean mMaxInstalling;\n"),
+        ("        mAskingPermission = false;\n        mInstallerMissing = !mUpdates.install(this);\n        render();\n    }\n",
+         "        mAskingPermission = false;\n"
+         "        if (mUpdates.installQuietly()) { // MAXTUBE(one-tap update)\n"
+         "            mMaxInstalling = true;\n"
+         "            render();\n"
+         "            getWindow().getDecorView().postDelayed(() -> {\n"
+         "                mMaxInstalling = false; // still here (cancelled, or the old installer took over)\n"
+         "                if (!isFinishing()) {\n"
+         "                    render();\n"
+         "                }\n"
+         "            }, 25_000);\n"
+         "            return;\n"
+         "        }\n"
+         "        mInstallerMissing = !mUpdates.install(this);\n        render();\n    }\n"),
+        ("        if (mInstallerMissing) {\n",
+         "        if (mMaxInstalling) { // MAXTUBE(one-tap update)\n"
+         "            show(getString(R.string.maxtube_update_installing), getString(R.string.mobile_update_app_version, newVersion),\n"
+         "                    getString(R.string.maxtube_update_installing_body), null);\n"
+         "            showProgress(true, 0);\n"
+         "            setButtons(0, null, 0, null);\n"
+         "            return;\n"
+         "        }\n\n"
+         "        if (mInstallerMissing) {\n"),
+    ]
+    for old_u, new_u in u_edits:
+        if u.count(old_u) != 1:
+            warn("one-tap update: MobileUpdateActivity changed; Install opens the phone's installer as before")
+            u = None
+            break
+        u = u.replace(old_u, new_u)
+    if u:
+        wr(ua, u)
     wr(au, a)
     wr(wk, w)
     wr(man, m)
     wr(upd / "MaxTubeAutoInstall.java", AUTO_SRC.read_text(encoding="utf-8"))
-    for d, ch, title, text in (("values", "Automatic updates", "MaxTube update ready", "Tap to finish installing the new version"),
-                               ("values-bn", "স্বয়ংক্রিয় আপডেট", "MaxTube-এর আপডেট প্রস্তুত", "নতুন ভার্সন ইনস্টল শেষ করতে চাপ দিন")):
+    for d, ch, title, text, inst, inst_body, done, done_text in (
+            ("values", "Automatic updates", "MaxTube update ready", "Tap to finish installing the new version",
+             "Installing the update…", "Just a moment. MaxTube closes when the new version is in place.",
+             "MaxTube updated", "Tap to open the new version"),
+            ("values-bn", "স্বয়ংক্রিয় আপডেট", "MaxTube-এর আপডেট প্রস্তুত", "নতুন ভার্সন ইনস্টল শেষ করতে চাপ দিন",
+             "আপডেট ইনস্টল হচ্ছে…", "অনুগ্রহ করে একটু অপেক্ষা করুন। নতুন ভার্সন বসে গেলে MaxTube বন্ধ হয়ে যাবে।",
+             "MaxTube আপডেট হয়েছে", "নতুন ভার্সন খুলতে চাপ দিন")):
         path = root / "mobile/src/stmobile/res" / d / "maxtube_update.xml"
         path.parent.mkdir(parents=True, exist_ok=True)
         wr(path, '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
                  f'    <string name="maxtube_auto_update_channel">{ch}</string>\n'
                  f'    <string name="maxtube_auto_update_title">{title}</string>\n'
-                 f'    <string name="maxtube_auto_update_text">{text}</string>\n</resources>\n')
+                 f'    <string name="maxtube_auto_update_text">{text}</string>\n'
+                 f'    <string name="maxtube_update_installing">{inst}</string>\n'
+                 f'    <string name="maxtube_update_installing_body">{inst_body}</string>\n'
+                 f'    <string name="maxtube_updated_title">{done}</string>\n'
+                 f'    <string name="maxtube_updated_text">{done_text}</string>\n</resources>\n')
 
 
 def patch_you_support(root):
@@ -701,6 +757,7 @@ def main():
         personal_feed.apply(root, rd, wr, warn)
         phone_feed.PANEL = a.panel
         phone_feed.apply(root, rd, wr, warn)
+        phone_look.apply(root, rd, wr, warn)
         patch_theme(root)
         patch_buffer(root)
     patch_remote(root, a.panel)
