@@ -214,6 +214,76 @@ def apply_refresh(root, rd, wr, warn):
         wr(f, t)
 
 
+NOTIFY_METHODS = r'''
+    /**
+     * MAXTUBE(owner 2026-12-11: "subscribe করা না এমন channel-এর notification কেন আসে?"): only channels in
+     * the account's subscribed-channel list notify, whatever else YouTube's feed carries. Ids and
+     * "n:" + lower-case names, refreshed every 3 h; null = the list could not be read (no filter).
+     */
+    private static Set<String> maxtubeSubscribed(Context context) {
+        SharedPreferences p = prefs(context);
+        Set<String> cached = p.getStringSet("mx_subs", null);
+        if (cached != null && System.currentTimeMillis() - p.getLong("mx_subs_at", 0) < 3 * 3600_000L) {
+            return cached;
+        }
+        try {
+            MediaGroup channels = YouTubeServiceManager.instance().getContentService().getSubscribedChannels();
+            List<MediaItem> list = channels != null ? channels.getMediaItems() : null;
+            if (list != null && !list.isEmpty()) {
+                Set<String> subs = new java.util.HashSet<>();
+                for (MediaItem channel : list) {
+                    if (channel == null) {
+                        continue;
+                    }
+                    if (channel.getChannelId() != null) {
+                        subs.add(channel.getChannelId());
+                    }
+                    if (channel.getTitle() != null) {
+                        subs.add("n:" + channel.getTitle().trim().toLowerCase());
+                    }
+                }
+                p.edit().putStringSet("mx_subs", subs).putLong("mx_subs_at", System.currentTimeMillis()).apply();
+                return subs;
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "subscribed channels: " + e);
+        }
+        return cached;
+    }
+
+    private static boolean maxtubeIsSubscribed(Set<String> subs, MediaItem item) {
+        if (subs == null) {
+            return true;
+        }
+        String id = item.getChannelId();
+        if (id != null && subs.contains(id)) {
+            return true;
+        }
+        String name = channelName(item.getAuthor());
+        return name != null && subs.contains("n:" + name.trim().toLowerCase());
+    }
+'''
+
+
+def apply_notify(root, rd, wr, warn):
+    f = root / "mobile/src/stmobile/java/com/newtube/mobile/notify/NewUploadsWorker.java"
+    if not f.is_file():
+        warn("notify: NewUploadsWorker moved; notifications follow YouTube's feed as before")
+        return
+    t = _edit(rd(f), [
+        ("        boolean channelsOn = isChannelsOn(context); // off: still marked seen, so on again starts quiet\n",
+         "        boolean channelsOn = isChannelsOn(context); // off: still marked seen, so on again starts quiet\n"
+         "        Set<String> subscribed = first ? null : maxtubeSubscribed(context); // MAXTUBE: subscribed only\n"),
+        ("            if (!first && channelsOn && !isMuted(muted, item)) {\n",
+         "            if (!first && channelsOn && !isMuted(muted, item) && maxtubeIsSubscribed(subscribed, item)) {\n"),
+        ("    private static SharedPreferences prefs(Context context) {\n",
+         NOTIFY_METHODS.lstrip("\n") + "\n    private static SharedPreferences prefs(Context context) {\n"),
+    ], warn, "notify: NewUploadsWorker changed; notifications follow YouTube's feed as before")
+    if t:
+        wr(f, t)
+
+
 def apply(root, rd, wr, warn):
     apply_launch_line(root, rd, wr, warn)
     apply_refresh(root, rd, wr, warn)
+    apply_notify(root, rd, wr, warn)
