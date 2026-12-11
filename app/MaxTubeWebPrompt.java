@@ -95,6 +95,10 @@ public final class MaxTubeWebPrompt {
             if (!com.liskovsoft.youtubeapi.service.YouTubeSignInService.instance().isSigned()) {
                 return;
             }
+            // one sign-in: asked only when YouTube did not take the app's own sign-in for its website feed
+            if (!com.maxtube.web.MaxtubeWeb.needsWebSignIn()) {
+                return;
+            }
             SharedPreferences prefs = activity.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
             long now = System.currentTimeMillis();
             if (now - prefs.getLong("later_at", 0) < AGAIN_MS) {

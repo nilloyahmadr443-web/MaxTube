@@ -5,6 +5,8 @@ import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem
 import com.liskovsoft.youtubeapi.common.models.impl.mediaitem.BaseMediaItem
 import com.liskovsoft.youtubeapi.web.WebSession
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -254,12 +256,31 @@ object MaxtubeWeb {
         }, "maxtube-report").apply { isDaemon = true }.start()
     }
 
-    @JvmStatic
-    fun signedIn(): Boolean = try {
+    // ---- One sign-in (owner 2026-12-11: "একবার sign in, password যাতে না চায়, সবার ফোনে"): YouTube's website
+    // feed is asked with the app's own sign-in (the TV token from the Chrome sign-in, no password). The website's
+    // own sign-in (cookies) is used only when it is there; the token is dropped for this run when YouTube answers
+    // as signed out, and only then does MaxTube ask for the website sign-in.
+    @Volatile
+    private var token = 0 // 0 not tried yet, 1 YouTube took it, -1 YouTube answered signed out
+
+    private fun cookies(): Boolean = try {
         WebSession.isSignedIn()
     } catch (e: Throwable) {
         false
     }
+
+    private fun tvSignedIn(): Boolean = try {
+        com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper.authHeaders["Authorization"] != null
+    } catch (e: Throwable) {
+        false
+    }
+
+    @JvmStatic
+    fun signedIn(): Boolean = cookies() || (token >= 0 && tvSignedIn())
+
+    /** The website sign-in is still needed: no cookies and YouTube did not take the app's own sign-in. */
+    @JvmStatic
+    fun needsWebSignIn(): Boolean = !cookies() && token < 0
 
     /** The account's Home, as YouTube's phone app shows it. */
     @JvmStatic
@@ -393,7 +414,59 @@ object MaxtubeWeb {
         }
     }
 
-    private fun browse(body: JSONObject): JSONObject = WebSession.post("browse", body)
+    private fun browse(body: JSONObject): JSONObject {
+        if (token >= 0 && tvSignedIn()) {
+            try {
+                return browseWithToken(body)
+            } catch (e: Exception) {
+                if (token >= 0 || !cookies()) throw e // a network error stays an error; signed out -> cookies
+            }
+        }
+        if (cookies()) return WebSession.post("browse", body)
+        throw IllegalStateException("signed out")
+    }
+
+    private fun browseWithToken(body: JSONObject): JSONObject {
+        val client = JSONObject().put("clientName", "WEB")
+            .put("clientVersion", com.liskovsoft.youtubeapi.common.helpers.AppClient.WEB.clientVersion)
+        try {
+            val locale = com.liskovsoft.googlecommon.common.locale.LocaleManager.instance()
+            locale.language?.takeIf { it.isNotEmpty() }?.let { client.put("hl", it) }
+            locale.country?.takeIf { Regex("[A-Z]{2}").matches(it) }?.let { client.put("gl", it) }
+        } catch (e: Throwable) {
+        }
+        body.put("context", JSONObject().put("client", client))
+        // no Authorization header here: the app's HTTP client adds the signed-in account's own
+        val request = okhttp3.Request.Builder().url("https://www.youtube.com/youtubei/v1/browse")
+            .post(body.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .header("X-Youtube-Client-Name", "1")
+            .header("X-Youtube-Client-Version", com.liskovsoft.youtubeapi.common.helpers.AppClient.WEB.clientVersion)
+            .header("Origin", "https://www.youtube.com")
+            .build()
+        val json = com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper.client.newCall(request).execute().use { r ->
+            if (!r.isSuccessful) {
+                if (r.code == 400 || r.code == 401 || r.code == 403) dropToken("http${r.code}")
+                throw java.io.IOException("http ${r.code}")
+            }
+            JSONObject(r.body?.string() ?: "{}")
+        }
+        val loggedOut = json.optJSONObject("responseContext")?.optJSONObject("mainAppWebResponseContext")?.optBoolean("loggedOut", true)
+        if (loggedOut != false) {
+            dropToken("loggedOut")
+            throw IllegalStateException("signed out")
+        }
+        if (token == 0) {
+            token = 1
+            report("token_ok", 0, 1)
+        }
+        return json
+    }
+
+    private fun dropToken(why: String) {
+        if (token == 1) return // took it before: one bad answer is not a verdict
+        if (token == 0) report("token_bad", 0, 0, why)
+        token = -1
+    }
 
     private class Page {
         val items = ArrayList<MaxtubeWebItem>()
