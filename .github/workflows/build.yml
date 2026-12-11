@@ -18,6 +18,10 @@ on:
         description: "Build the phone app again even when this MeeTube version is already built"
         type: boolean
         default: false
+      test:
+        description: "Test version only: a pre-release that no phone gets by itself (install from its own link)"
+        type: boolean
+        default: false
       tv_rebuild:
         description: "Build MaxTube TV again even when this MeeTube TV version is already built"
         type: boolean
@@ -155,8 +159,13 @@ jobs:
           LATEST: ${{ steps.up.outputs.latest }}
           SAFE: ${{ steps.safe.outcome }}
           SKIPPED: ${{ steps.safe.outcome == 'success' && steps.safe.outputs.skipped || steps.patch.outputs.skipped }}
+          TEST: ${{ inputs.test }}
         run: |
           ours="$TAG-m$REV"
+          # A test version (owner 2026-12-11: check first, then update): a pre-release - installed phones read only the
+          # latest release's maxtube.json, so none of them gets it; the owner installs it from /dl/<tag>/MaxTube.apk.
+          extra="--latest=$LATEST"
+          if [ "$TEST" = "true" ]; then ours="$ours-test"; extra="--prerelease --latest=false"; fi
           curl -fsSL -o meetube.json "https://github.com/$UPSTREAM/releases/download/$TAG/meetube.json" || echo "::warning::no meetube.json upstream"
           python3 make_manifest.py --upstream meetube.json --dist dist --tag "$ours" --name "$NAME" --code "$CODE" \
             --repo "$GITHUB_REPOSITORY" --out dist/maxtube.json
@@ -170,7 +179,7 @@ jobs:
             if [ -n "$SKIPPED" ]; then echo; echo "Kept MeeTube's behaviour for: $SKIPPED"; fi
           } > notes.md
           gh release create "$ours" dist/* --repo "$GITHUB_REPOSITORY" --title "MaxTube $NAME" \
-            --notes-file notes.md --latest="$LATEST"
+            --notes-file notes.md $extra
           # Tell the owner / the next Claude session what has to be fitted again
           if [ "$SAFE" = "success" ] || [ -n "$SKIPPED" ]; then
             gh issue create --repo "$GITHUB_REPOSITORY" --title "MaxTube $ours: some MaxTube changes need fitting to MeeTube $TAG" \
