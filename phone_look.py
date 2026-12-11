@@ -1,7 +1,7 @@
 """MaxTube look like the official app (owner 2026-12-11, from his screen recording of YouTube):
 
 * Opening the app: after the logo, a small ▶ with a thin line beside it that fills red while Home loads
-  (LaunchSplash style LINE, the default for everyone; still a choice in Settings > Launch animation).
+  (LaunchSplash style LINE, a choice in Settings > Launch animation; MeeTube's opening stays the default).
 * Pull to refresh: the cards stay on screen (a playing preview keeps playing) with only the small spinner
   over them, and the new cards replace them in one go - no empty page with grey placeholders in between.
 """
@@ -9,7 +9,6 @@
 LINE_CLASS = r'''
     /** MAXTUBE(launch line): YouTube-style opening, a small play with a thin line filling red. */
     public static final int LINE = 6;
-    private static final String STYLE_MX = "style_mx";
     private static LaunchLine sLine;
 
     private static void playLine(Activity activity) {
@@ -159,11 +158,9 @@ def apply_launch_line(root, rd, wr, warn):
     if not (ls.is_file() and ap.is_file() and lm.is_file()):
         warn("launch line: MeeTube's launch files moved; the old launch animation stays")
         return
+    # Owner 2026-12-11 (later): "UI আগের মতো MeeTube-এর মতো" - MeeTube's opening stays the default; the line is
+    # one of Settings > Launch animation's choices.
     s = _edit(rd(ls), [
-        ("        return prefs(context).getInt(STYLE, GLASS_TILE);",
-         "        return prefs(context).getInt(STYLE_MX, LINE); // MAXTUBE: the line for everyone, a new key"),
-        ("        prefs(context).edit().putInt(STYLE, style).apply();",
-         "        prefs(context).edit().putInt(STYLE_MX, style).apply();"),
         ("        if (style == OFF) {\n            return;\n        }\n",
          "        if (style == OFF) {\n            return;\n        }\n"
          "        if (style == LINE) {\n            playLine(activity);\n            return;\n        }\n"),
@@ -757,10 +754,27 @@ def apply_header(root, rd, wr, warn):
     wr(j / "ui/common/MaxTubeBell.java", BELL_CLASS)
 
 
+def apply_plus_tab(root, rd, wr, warn):
+    """The top row's "+" opens Search and is no tab: the pill stays where it was."""
+    track = root / "mobile/src/stmobile/java/com/newtube/mobile/ui/common/GlassChipTrack.java"
+    t = _edit(rd(track) if track.is_file() else "", [
+        ("    private void pick(int index) {\n",
+         "    private void pick(int index) {\n"
+         "        if (index < mLabels.size() && \"+\".contentEquals(mLabels.get(index))) {\n"
+         "            if (mPicked != null) { // MAXTUBE: + opens Search; it is no tab, the pill stays\n"
+         "                mPicked.onPicked(index);\n"
+         "            }\n"
+         "            return;\n"
+         "        }\n"),
+    ], warn, "plus tab: the chip track changed; + moves the pill for a moment")
+    if t:
+        wr(track, t)
+
+
 def apply(root, rd, wr, warn):
     apply_launch_line(root, rd, wr, warn)
     apply_refresh(root, rd, wr, warn)
     apply_notify(root, rd, wr, warn)
-    apply_official(root, rd, wr, warn)
-    apply_icons(root, rd, wr, warn)
-    apply_header(root, rd, wr, warn)
+    apply_plus_tab(root, rd, wr, warn)
+    # Owner 2026-12-11 (later): "UI টা আগের মতো MeeTube-এর মতো করো, শুধু উপরের section আর feed-এর load system
+    # আমাদের থাকবে" - the official-app look (apply_official, apply_icons, apply_header) is off; kept for later.
