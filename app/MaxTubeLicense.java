@@ -77,6 +77,8 @@ public final class MaxTubeLicense {
     private static Application sApp;
     private static Activity sTop;
     private static volatile boolean sBusy;
+    /** Callbacks of refresh() calls that came while one was running: they run when it ends (owner 2026-12-11). */
+    private static final java.util.List<Runnable> sWaiting = new java.util.ArrayList<>();
 
     private MaxTubeLicense() {
     }
@@ -186,6 +188,17 @@ public final class MaxTubeLicense {
             if (app != null) {
                 boolean ok = allowed(app);
                 Activity top = sTop;
+                if (top instanceof Gate) {
+                    Gate g = (Gate) top;
+                    String acc = account();
+                    if (ok) {
+                        g.openApp(); // the time left was confirmed after the code screen came up
+                    } else if (acc != null && !acc.equals(prefs(app).getString("acct", null))) {
+                        refresh(app, () -> {
+                            if (sTop == g && !g.isFinishing() && allowed(g)) g.openApp(); else if (sTop == g) g.build();
+                        });
+                    }
+                }
                 if (top != null && !free(top)) {
                     if (ok) {
                         sWasAllowed = true;
@@ -282,10 +295,13 @@ public final class MaxTubeLicense {
 
     /** Asks the panel how long the signed-in account may use MaxTube; {@code done} runs on the main thread. */
     static void refresh(Context c, Runnable done) {
-        if (sBusy) {
-            return;
+        synchronized (sWaiting) {
+            if (done != null) sWaiting.add(done);
+            if (sBusy) {
+                return; // the running check calls done too (a code screen used to wait for nothing)
+            }
+            sBusy = true;
         }
-        sBusy = true;
         String acc = account();
         new Thread(() -> {
             try {
@@ -297,8 +313,22 @@ public final class MaxTubeLicense {
                 }
             } catch (Throwable ignored) {
             } finally {
-                sBusy = false;
-                if (done != null) MAIN.post(done);
+                java.util.List<Runnable> run;
+                synchronized (sWaiting) {
+                    sBusy = false;
+                    run = new java.util.ArrayList<>(sWaiting);
+                    sWaiting.clear();
+                }
+                String now = account();
+                if (now != null && !now.equals(acc)) {
+                    // signed in (or switched) while the panel was asked: ask again for this account
+                    synchronized (sWaiting) {
+                        sWaiting.addAll(run);
+                    }
+                    MAIN.post(() -> refresh(c, null));
+                } else {
+                    for (Runnable r : run) MAIN.post(r);
+                }
             }
         }, "maxtube-license").start();
     }
@@ -423,7 +453,7 @@ public final class MaxTubeLicense {
             return btn;
         }
 
-        private void build() {
+        void build() {
             if (mBox == null || mSending) return;
             mBox.removeAllViews();
             SharedPreferences p = prefs(this);
@@ -441,7 +471,8 @@ public final class MaxTubeLicense {
                 button("Google দিয়ে সাইন ইন করুন", 0xFFFF2D3C, Color.WHITE, v -> openSignIn()).requestFocus();
             } else {
                 text("সাইন ইন: " + acc, 14, 0xFF9E9E9E, false);
-                if (!p.contains("on") || (acc.equals(p.getString("acct", null)) && until > System.currentTimeMillis())) {
+                if (!p.contains("on") || !acc.equals(p.getString("acct", null))
+                        || until > System.currentTimeMillis()) {
                     // never checked yet, or time is left but the phone's clock / restart needs a fresh check
                     text("আপনার মেয়াদ যাচাই করা হচ্ছে… অনুগ্রহ করে ইন্টারনেট সংযোগ চালু রাখুন। মেয়াদ থাকলে MaxTube নিজে থেকেই খুলে যাবে।", 15, 0xFFBDBDBD, false);
                 } else if (acc.equals(p.getString("acct", null)) && until > 0 && until <= System.currentTimeMillis()) {
@@ -484,7 +515,8 @@ public final class MaxTubeLicense {
         }
 
         /** Back to MaxTube's main screen (the code screen replaced the whole task). */
-        private void openApp() {
+        void openApp() {
+            if (isFinishing()) return;
             try {
                 if (isTaskRoot()) {
                     Intent i = getPackageManager().getLaunchIntentForPackage(getPackageName());
