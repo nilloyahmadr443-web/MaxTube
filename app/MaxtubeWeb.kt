@@ -67,6 +67,48 @@ object MaxtubeWeb {
     private var playAt = 0L
     private const val PLAY_QUIET_MS = 6000L
 
+    @Volatile
+    private var frameAt = 0L
+
+    /** The video's first picture is on screen: speed report of tap -> picture (once per open). */
+    @JvmStatic
+    fun firstFrame() {
+        val at = playAt
+        val now = System.currentTimeMillis()
+        if (at == 0L || frameAt == at || now - at > 60_000) return
+        frameAt = at
+        report("frame", now - at, 1)
+    }
+
+    // ---- New on refresh (owner 2026-12-11: "একি ভিডিও বারবার সামনে আনে"): what Home / Music / Live showed in the
+    // last 30 minutes is not shown again by the next load of that feed (YouTube's own first page repeats a lot);
+    // pages are read on until enough new ones are there. The Shorts walk's Home loads (forShorts) count nothing.
+    private const val SHOWN_MS = 30 * 60 * 1000L
+    private val shown = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val shortsRound = ThreadLocal<Boolean>()
+
+    /** Runs a Home load done only for its Shorts shelf (nothing is marked as shown). */
+    @JvmStatic
+    fun <T> forShorts(load: () -> T): T {
+        shortsRound.set(true)
+        try {
+            return load()
+        } finally {
+            shortsRound.remove()
+        }
+    }
+
+    private fun counting(): Boolean = shortsRound.get() != true
+
+    private fun shownLately(id: String): Boolean = shown[id]?.let { System.currentTimeMillis() - it < SHOWN_MS } == true
+
+    private fun markShown(items: List<MaxtubeWebItem>) {
+        if (!counting()) return
+        val now = System.currentTimeMillis()
+        items.forEach { shown[it.vid] = now }
+        if (shown.size > 3000) shown.entries.removeIf { now - it.value > SHOWN_MS }
+    }
+
     /** A video is being opened now. */
     @JvmStatic
     fun playing(videoId: String?) {
@@ -194,7 +236,7 @@ object MaxtubeWeb {
 
     @JvmStatic
     fun report(ev: String, ms: Long, n: Int, note: String = "") {
-        if (!PANEL.startsWith("https://") || reports.incrementAndGet() > 40) return
+        if (!PANEL.startsWith("https://") || reports.incrementAndGet() > 300) return
         val body = JSONObject().put("ev", ev).put("ms", ms).put("n", n).put("note", note).put("run", install).toString()
         Thread({
             try {
@@ -225,10 +267,11 @@ object MaxtubeWeb {
         val shorts = ArrayList<MaxtubeWebItem>()
         // Asked again soon after (the Shorts walk's fresh mixes, a refresh): one page is enough, more comes on scroll
         val now = System.currentTimeMillis()
-        val pages = if (now - lastHome < 5 * 60 * 1000L) 1 else MAX_PAGES
-        if (pages == 1) waitForPlayer()
-        lastHome = now
-        val row = load(type, false, shorts, pages) {
+        val again = now - lastHome < 5 * 60 * 1000L
+        if (again) waitForPlayer()
+        if (counting()) lastHome = now
+        // the Shorts walk needs only the first page; a load for the screen reads on until enough are new
+        val row = load(type, false, shorts, if (counting()) 4 else 1) {
             browse(JSONObject().put("browseId", HOME)).also { first ->
                 val found = LinkedHashMap<String, String>()
                 chips(first, found)
@@ -239,7 +282,8 @@ object MaxtubeWeb {
         val seen = HashSet<String>()
         val picks = fresh(shorts.filter { seen.add(it.vid) }, false)
         val home = (row as? MaxtubeWebRow)?.let { r ->
-            MaxtubeWebRow(r.type, rotateTop(r.mediaItems.filterIsInstance<MaxtubeWebItem>()), r.nextPageKey, r.music, r.seen)
+            val items = r.mediaItems.filterIsInstance<MaxtubeWebItem>()
+            MaxtubeWebRow(r.type, if (counting()) rotateTop(items) else items, r.nextPageKey, r.music, r.seen)
         } ?: row
         return if (picks.isEmpty()) listOf(home) else listOf(home, MaxtubeWebRow(type, picks, null, false, seen))
     }
@@ -280,6 +324,7 @@ object MaxtubeWeb {
                 next = page.token
                 tries++
             }
+            markShown(items)
             report("more${r.type}", System.currentTimeMillis() - t0, items.size, "got$got t$tries next=${next != null}")
             MaxtubeWebRow(r.type, items, next, r.music, seen)
         } catch (e: Throwable) {
@@ -325,7 +370,8 @@ object MaxtubeWeb {
             val page = Page()
             walk(first(), page, music)
             var pages = 1
-            while (page.items.size < MIN_ITEMS && page.token != null && pages < maxPages) {
+            while (page.items.distinctBy { it.vid }.count { !shownLately(it.vid) } < MIN_ITEMS && page.token != null
+                && pages < maxPages) {
                 val token = page.token
                 page.token = null
                 walk(browse(JSONObject().put("continuation", token)), page, music)
@@ -333,9 +379,12 @@ object MaxtubeWeb {
             }
             shortsOut?.addAll(page.shorts)
             val seen = HashSet<String>()
-            val items = fresh(page.items.filter { seen.add(it.vid) }, music)
+            val unique = page.items.filter { seen.add(it.vid) }
+            val unseen = if (counting()) unique.filter { !shownLately(it.vid) } else unique
+            val items = fresh(if (unseen.size >= 6) unseen else unique, music)
+            markShown(items)
             android.util.Log.d(TAG, "web feed type=$type music=$music items=${items.size} pages=$pages more=${page.token != null}")
-            report("feed$type", System.currentTimeMillis() - t0, items.size, "p$pages s${page.shorts.size} next=${page.token != null}")
+            report("feed$type", System.currentTimeMillis() - t0, items.size, "p$pages s${page.shorts.size} new${unseen.size}/${unique.size} next=${page.token != null}")
             if (items.isEmpty()) null else MaxtubeWebRow(type, items, page.token, music, seen)
         } catch (e: Throwable) {
             android.util.Log.w(TAG, "web feed type=$type: ${e.javaClass.simpleName}")

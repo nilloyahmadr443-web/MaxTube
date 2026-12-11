@@ -266,12 +266,26 @@ LICENSE_NOTE = """    /** MAXTUBE: the licence as one small grey line at the bot
 
 
 def patch_signin(root):
-    """Sign-in (owner 2026-12-11: "দুইবার sign in ... একবার করা যায় না?"): MeeTube's own one-step sign-in is kept -
-    the in-app Google page signs the web part in and then approves the TV code on its own, so a single sign-in
-    covers both. phone_feed puts the phone's Gmail list in front of it (pick an account, the email is filled in).
-    (2026-12-10 to 12-11 the approval opened in Chrome instead; that signed only the TV part in, so a second
-    web sign-in was needed.)"""
-    print("sign-in: one step (MeeTube's in-app sign-in, with the phone's Gmail list from phone feed)")
+    """Sign-in (owner 2026-12-10): Google's approval page opens in the phone's browser (Chrome Custom Tab),
+    which already knows the accounts signed in on the phone - pick one, Continue, Allow - instead of MeeTube's
+    in-app page that always asked for the email and password. The web sign-in (live chat, likes on posts)
+    is still offered by those features when they need it. Owner 2026-12-11: no password - pick the Gmail, Continue,
+    done; so this stays (an in-app sign-in that also does the web part asks for the password)."""
+    path = root / "mobile/src/stmobile/java/com/newtube/mobile/ui/signin/MobileSignInActivity.java"
+    pairs = [("        mOpenButton.setOnClickListener(v -> openInApp());", "        mOpenButton.setOnClickListener(v -> openSignInUrl()); // MAXTUBE"),
+             ("        mReopenButton.setOnClickListener(v -> openInApp());", "        mReopenButton.setOnClickListener(v -> openSignInUrl()); // MAXTUBE"),
+             ("                openInApp();\n                overridePendingTransition(0, 0);",
+              "                openSignInUrl(); // MAXTUBE: the phone's own Google accounts\n                overridePendingTransition(0, 0);")]
+    if not path.is_file():
+        warn("sign-in: MobileSignInActivity not found; sign-in unchanged")
+        return
+    t = rd(path)
+    if any(t.count(old) != 1 for old, _ in pairs) or "private void openSignInUrl()" not in t:
+        warn("sign-in: MeeTube's sign-in code changed; sign-in unchanged")
+        return
+    for old, new in pairs:
+        t = t.replace(old, new)
+    wr(path, t)
 
 
 AUTO_SRC = pathlib.Path(__file__).resolve().parent / "app" / "MaxTubeAutoInstall.java"
