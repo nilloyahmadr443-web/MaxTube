@@ -20,6 +20,7 @@ import sys
 
 import channel_tabs
 import personal_feed
+import phone_feed
 
 PACKAGE_OLD = 'applicationId "io.yash.meetube"'
 PACKAGE_NEW = 'applicationId "com.maxtube.app"'
@@ -697,6 +698,7 @@ def main():
         patch_home_tabs(root)
         channel_tabs.apply(root, rd, wr, warn)
         personal_feed.apply(root, rd, wr, warn)
+        phone_feed.apply(root, rd, wr, warn)
         patch_theme(root)
         patch_buffer(root)
     patch_remote(root, a.panel)
