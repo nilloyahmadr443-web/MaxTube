@@ -6,8 +6,9 @@ then sees songs YouTube never suggests to him. Here, for a signed-in account:
  - Home, when YouTube's own Home is empty, is built from the account's watch history: YouTube's "up next"
    suggestions (asked with the account) for the videos watched last, mixed together, already-watched ones left out.
    Only when that gives nothing do the popular topic feeds come back.
- - Music is the same, seeded with the songs in the history and kept to music; the popular music page follows only
-   when the account's own list is short.
+ - Music (signed in) never shows the country's popular music page: the songs on YouTube's own Home for the
+   account, then YouTube's "up next" after the songs it played last / those Home songs. With no songs at all, the
+   account's own Home suggestions. Signed out, MeeTube's music page as before.
  - Shorts (signed in) start from YouTube's shorts sequence after the shorts / videos the account watched last,
    instead of the same seedless mix every visitor gets.
 """
@@ -100,17 +101,54 @@ MUSIC_OLD = """    fun getMusic(): Pair<List<MediaGroup?>?, String?>? {
 """
 
 MUSIC_NEW = """    fun getMusic(): Pair<List<MediaGroup?>?, String?>? {
-        // MAXTUBE(personal feed): the account's own songs first; the country's popular music page only after a
-        // short list (or instead of none).
-        val personal = maxtubePersonalRows(MediaGroup.TYPE_MUSIC, true)
-        if (personal != null && (personal.first?.firstOrNull()?.mediaItems?.size ?: 0) >= MAXTUBE_MUSIC_ENOUGH) {
-            return personal
+        // MAXTUBE(personal feed, owner 2026-12-11): signed in, the Music tab holds only what YouTube suggests to
+        // this account - never the country's popular music page (songs YouTube never offers the owner).
+        if (YouTubeSignInService.instance().isSigned) {
+            return maxtubePersonalMusic() ?: maxtubePersonalRows(MediaGroup.TYPE_MUSIC, false)
         }
-        val topic = getBrowseRowsTV(BrowseApiHelper::getMusicQuery, MediaGroup.TYPE_MUSIC)
-        if (personal == null) {
-            return topic
+        return getBrowseRowsTV(BrowseApiHelper::getMusicQuery, MediaGroup.TYPE_MUSIC)
+    }
+
+    /**
+     * MAXTUBE(personal feed): the account's music - the songs on YouTube's own Home for this account, then
+     * YouTube's "up next" (asked with the account) after the songs it played last and after those Home songs,
+     * mixed in turn, already-played ones left out. Null when none of that exists.
+     */
+    private fun maxtubePersonalMusic(): HomeRows? {
+        try {
+            val watched = getHistory()?.mediaItems?.filterNotNull()
+                ?.filter { it.videoId != null && !it.isShorts && !it.isLive } ?: emptyList()
+            val seen = watched.mapNotNull { it.videoId }.toHashSet()
+            val homeSongs = getBrowseRowsTV(BrowseApiHelper::getHomeQuery, MediaGroup.TYPE_HOME)?.first.orEmpty()
+                .filterNotNull().flatMap { it.mediaItems?.filterNotNull() ?: emptyList() }
+                .filter { it.videoId != null && !it.isShorts && !it.isLive && it.isMusic }
+            val seeds = (watched.filter { it.isMusic } + homeSongs)
+                .distinctBy { it.videoId }.distinctBy { it.channelId ?: it.videoId }.take(MAXTUBE_MUSIC_SEEDS)
+            val upNext = AnonymousHome.fetchAll(seeds.map { seed ->
+                {
+                    val next = WatchNextServiceWrapper.getMetadata(seed.videoId)?.suggestions?.filterNotNull()
+                        ?.flatMap { it.mediaItems?.filterNotNull() ?: emptyList() }
+                        ?.filter { it.videoId != null && !it.isShorts && !it.isLive && it.videoId !in seen } ?: emptyList()
+                    val songs = next.filter { it.isMusic }
+                    if (songs.size >= MAXTUBE_MIN_ITEMS) songs else next
+                }
+            }).map { it.getOrNull() ?: emptyList() }
+            val lists = listOf(homeSongs.filter { it.videoId !in seen }) + upNext
+            val mixed = LinkedHashMap<String, MediaItem>()
+            val longest = lists.maxOfOrNull { it.size } ?: 0
+            for (i in 0 until longest) {
+                for (list in lists) {
+                    list.getOrNull(i)?.let { if (!mixed.containsKey(it.videoId)) mixed[it.videoId] = it }
+                }
+            }
+            if (mixed.isEmpty()) {
+                return null
+            }
+            return Pair(listOf(MaxtubeFeedRow(MediaGroup.TYPE_MUSIC, mixed.values.take(MAXTUBE_MAX_ITEMS))), null)
+        } catch (e: Exception) {
+            android.util.Log.w("MaxTube", "personal music: $e")
+            return null
         }
-        return Pair(personal.first.orEmpty() + topic?.first.orEmpty(), topic?.second)
     }
 """
 
@@ -184,7 +222,6 @@ internal class MaxtubeFeedRow(private val rowType: Int, private val rowItems: Li
 private const val MAXTUBE_HOME_SEEDS = 6
 private const val MAXTUBE_MUSIC_SEEDS = 6
 private const val MAXTUBE_MIN_ITEMS = 8
-private const val MAXTUBE_MUSIC_ENOUGH = 30
 private const val MAXTUBE_MAX_ITEMS = 150
 private const val MAXTUBE_SHORTS_SEEDS = 3
 private const val MAXTUBE_MIN_SHORTS = 6
