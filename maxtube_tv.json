@@ -1,27 +1,27 @@
 {
  "package": {
-  "downloadUrl": "https://github.com/nilloyahmadr443-web/MaxTube/releases/download/tv-v1.1.7-m4/MaxTubeTV_1.1.7_universal.apk",
+  "downloadUrl": "https://github.com/nilloyahmadr443-web/MaxTube/releases/download/tv-v2.0.0-m1/MaxTubeTV_1.1.7_universal.apk",
   "downloadUrlList": [
-   "https://maxtube.nilloyahmadr443.workers.dev/dl/tv-v1.1.7-m4/MaxTubeTV_1.1.7_universal.apk",
-   "https://github.com/nilloyahmadr443-web/MaxTube/releases/download/tv-v1.1.7-m4/MaxTubeTV_1.1.7_universal.apk"
+   "https://maxtube.nilloyahmadr443.workers.dev/dl/tv-v2.0.0-m1/MaxTubeTV_1.1.7_universal.apk",
+   "https://github.com/nilloyahmadr443-web/MaxTube/releases/download/tv-v2.0.0-m1/MaxTubeTV_1.1.7_universal.apk"
   ],
   "downloadUrlList_armeabi-v7a": [
-   "https://maxtube.nilloyahmadr443.workers.dev/dl/tv-v1.1.7-m4/MaxTubeTV_1.1.7_armeabi-v7a.apk",
-   "https://github.com/nilloyahmadr443-web/MaxTube/releases/download/tv-v1.1.7-m4/MaxTubeTV_1.1.7_armeabi-v7a.apk"
+   "https://maxtube.nilloyahmadr443.workers.dev/dl/tv-v2.0.0-m1/MaxTubeTV_1.1.7_armeabi-v7a.apk",
+   "https://github.com/nilloyahmadr443-web/MaxTube/releases/download/tv-v2.0.0-m1/MaxTubeTV_1.1.7_armeabi-v7a.apk"
   ],
   "downloadUrlList_arm64-v8a": [
-   "https://maxtube.nilloyahmadr443.workers.dev/dl/tv-v1.1.7-m4/MaxTubeTV_1.1.7_arm64-v8a.apk",
-   "https://github.com/nilloyahmadr443-web/MaxTube/releases/download/tv-v1.1.7-m4/MaxTubeTV_1.1.7_arm64-v8a.apk"
+   "https://maxtube.nilloyahmadr443.workers.dev/dl/tv-v2.0.0-m1/MaxTubeTV_1.1.7_arm64-v8a.apk",
+   "https://github.com/nilloyahmadr443-web/MaxTube/releases/download/tv-v2.0.0-m1/MaxTubeTV_1.1.7_arm64-v8a.apk"
   ]
  },
  "1.1.7": {
-  "versionCode": 1010704,
+  "versionCode": 1010701,
   "changelog": [
    "An equalizer and spatial sound in the player.",
    "Shorts: the next short starts in well under a second, and the Shorts page fills in at once.",
    "Smoother scrolling on Home and every grid.",
    "Pick the loading spinner in Settings, Main UI.",
-   "Switches to turn off the glow effects and the search suggestions.",
+   "Search suggestions are back while you type, and switches can hide them or the glow effects.",
    "Live streams stall and drop out less, and a short hiccup no longer reloads the video.",
    "New language: Belarusian."
   ]
