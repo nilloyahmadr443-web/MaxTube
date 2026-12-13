@@ -630,24 +630,26 @@ def patch_theme(root):
 
 BUFFER_METHOD = '''
     /**
-     * MAXTUBE: buffer up to 2 minutes ahead (HIGHEST) by default so slow / uneven mobile networks
-     * stall less. Byte budget stays clamped by mMaxBufferBytes (heap/3), so low-RAM phones are safe.
-     * Runs once; an explicit user pick in Settings is never overridden.
+     * MAXTUBE(no jump back, owner 2026-12-13): MaxTube used to set the 2-minute (HIGHEST) buffer by default. Its
+     * byte budget is half the app's memory, so long / high-quality videos ran out of memory, the player restarted
+     * and the video jumped a few seconds back. Back to MeeTube's own default (HIGH, 75 s) once, unless the user
+     * picked a buffer in Settings.
      */
     private void maxTubeBufferOnce() {
         SharedPreferences prefs = mContext.getSharedPreferences(PLAYER_PREFS_NAME, Context.MODE_PRIVATE);
         // the "done once" mark lives in MaxTube's own file: a settings file import rewrites the player's
         SharedPreferences maxtube = mContext.getSharedPreferences("maxtube_flags", Context.MODE_PRIVATE);
-        if (maxtube.getBoolean("buffer_v1", prefs.getBoolean("maxtube_buffer_v1", false))) {
+        if (maxtube.getBoolean("buffer_v2", false)) {
             return;
         }
-        if (!prefs.getBoolean(PlayerData.KEY_BUFFER_USER_CHOSEN, false)) {
-            PlayerData playerData = PlayerData.instance(mContext);
-            playerData.setVideoBufferType(PlayerData.BUFFER_HIGHEST);
+        PlayerData playerData = PlayerData.instance(mContext);
+        if (!prefs.getBoolean(PlayerData.KEY_BUFFER_USER_CHOSEN, false)
+                && playerData.getVideoBufferType() == PlayerData.BUFFER_HIGHEST) {
+            playerData.setVideoBufferType(PlayerData.BUFFER_HIGH);
             playerData.persistNow();
         }
         com.liskovsoft.smartyoutubetv2.common.utils.Utils.post(
-                () -> maxtube.edit().putBoolean("buffer_v1", true).apply());
+                () -> maxtube.edit().putBoolean("buffer_v1", true).putBoolean("buffer_v2", true).apply());
     }
 '''
 
@@ -659,13 +661,34 @@ def patch_buffer(root):
         warn("buffer default: player file moved, kept MeeTube's default")
         return
     t = rd(path)
-    needed = ["PLAYER_PREFS_NAME", "KEY_BUFFER_USER_CHOSEN", "BUFFER_HIGHEST", "persistNow"]
+    needed = ["PLAYER_PREFS_NAME", "KEY_BUFFER_USER_CHOSEN", "BUFFER_HIGHEST", "BUFFER_HIGH", "persistNow", "getVideoBufferType"]
     player_data = next(iter(root.glob("**/prefs/PlayerData.java")), None)
     pd = rd(player_data) if player_data else ""
     if t.count(anchor) != 1 or "PLAYER_PREFS_NAME" not in t or not all(n in pd + t for n in needed[1:]):
         warn("buffer default: MeeTube's code changed, kept MeeTube's default")
         return
     t = t.replace(anchor, "        alignBufferDefaultOnce();\n        maxTubeBufferOnce();\n    }\n" + BUFFER_METHOD, 1)
+    wr(path, t)
+
+
+def patch_exact_recovery(root):
+    """Owner 2026-12-13 ("short/video কিছুক্ষণ চলার পর আবার পিছনে চলে যায়"): MeeTube resumes EXACTLY after a source
+    error's reload, but after any other error (decoder, out of memory) the engine restarts, the controller is new and
+    the resume snaps to the keyframe before the spot: the video jumps 2-6 s back. Every error now marks the exact
+    resume, and the mark lives across the engine restart."""
+    path = root / "mobile/src/stmobile/java/com/newtube/mobile/player/Media3PlayerController.java"
+    if not path.is_file():
+        warn("exact recovery: player file moved, kept MeeTube's resume")
+        return
+    t = rd(path)
+    field = "    private String mRecoveryResumeVideoId;\n"
+    call = ("        // The legacy TYPE_* int values match media3's, so the shared error-fixer logic holds.\n"
+            "        mEventListener.onEngineError(type, rendererIndex, nested);\n")
+    if t.count(field) != 1 or t.count(call) != 1 or "private void noteRecoveryResume()" not in t:
+        warn("exact recovery: MeeTube's player changed, kept MeeTube's resume")
+        return
+    t = t.replace(field, "    private static String mRecoveryResumeVideoId; // MAXTUBE(no jump back): survives the engine restart\n", 1)
+    t = t.replace(call, "        noteRecoveryResume(); // MAXTUBE(no jump back): every error's reload resumes where the picture stopped\n" + call, 1)
     wr(path, t)
 
 
@@ -778,6 +801,7 @@ def main():
         phone_look.apply(root, rd, wr, warn)
         patch_theme(root)
         patch_buffer(root)
+    patch_exact_recovery(root)
     patch_remote(root, a.panel)
     patch_license(root, a.panel)
     print(f"MaxTube {name}: versionCode {code} (MeeTube {upstream}, rev {a.rev}), {n} names changed, "

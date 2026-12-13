@@ -23,7 +23,7 @@ export const DEFAULT_CONFIG = {
     accent: { v: 0, rev: 0 },
     liquid: { v: true, rev: 0 },
     splash: { v: 1, rev: 0 },
-    buffer: { v: "highest", rev: 0 },
+    buffer: { v: "high", rev: 0 },
     icon: { v: "Default", rev: 0 },
     icon_bg: { v: "", rev: 0 },
     mtb_brand_name: { v: true, rev: 0 },
