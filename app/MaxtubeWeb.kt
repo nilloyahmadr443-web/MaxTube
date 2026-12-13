@@ -434,8 +434,32 @@ object MaxtubeWeb {
                 if (token >= 0 || !cookies()) throw e // a network error stays an error; signed out -> cookies
             }
         }
-        if (cookies()) return WebSession.post("browse", body)
+        if (cookies()) return webPost(body)
         throw IllegalStateException("signed out")
+    }
+
+    // ---- Refresh never hangs (owner 2026-12-13: "refresh দিলে অনেক সময় লাগে"): the speed report showed feed loads of
+    // 21 s and 265 s - the app's HTTP client bounds only the connect for /browse, so a stalled answer could hold the
+    // web sign-in's one lock (every feed waits in that line) for minutes. MaxTube's feed calls end after FEED_CALL_S;
+    // a failed load falls back to the earlier feed at once.
+    private const val FEED_CALL_S = 10L
+    private val feedClient: okhttp3.OkHttpClient by lazy {
+        com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper.client.newBuilder()
+            .callTimeout(FEED_CALL_S, java.util.concurrent.TimeUnit.SECONDS).build()
+    }
+
+    private fun webPost(body: JSONObject): JSONObject {
+        val locale = com.liskovsoft.googlecommon.common.locale.LocaleManager.instance()
+        val visitor = runCatching { com.liskovsoft.youtubeapi.app.AppService.instance().visitorData }.getOrNull()
+        return WebSession.postWithClient(
+            endpoint = "browse",
+            body = body,
+            language = locale.language.orEmpty(),
+            country = locale.country,
+            visitor = visitor,
+            callFactory = feedClient,
+            nowSeconds = { System.currentTimeMillis() / 1000 },
+        )
     }
 
     private fun browseWithToken(body: JSONObject): JSONObject {
@@ -455,7 +479,7 @@ object MaxtubeWeb {
             .header("X-Youtube-Client-Version", com.liskovsoft.youtubeapi.common.helpers.AppClient.WEB.clientVersion)
             .header("Origin", "https://www.youtube.com")
             .build()
-        val json = com.liskovsoft.googlecommon.common.helpers.RetrofitOkHttpHelper.client.newCall(request).execute().use { r ->
+        val json = feedClient.newCall(request).execute().use { r ->
             if (!r.isSuccessful) {
                 if (r.code == 400 || r.code == 401 || r.code == 403) dropToken("http${r.code}")
                 throw java.io.IOException("http ${r.code}")
